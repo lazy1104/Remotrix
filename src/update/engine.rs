@@ -343,7 +343,7 @@ fn handle_event(state: &mut Remotrix, event: EngineEvent) -> Task<Message> {
                 );
                 if state.settings.notifications.download_added {
                     let title = state.fluent.get(Tr::DownloadAddedTitle);
-                    let body = state.fluent.get_args(Tr::DownloadAdded, &args);
+                    let body = state.fluent.get(Tr::DownloadAdded);
                     send_system_notification(
                         state,
                         title,
