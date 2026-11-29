@@ -5,10 +5,11 @@
 //! minimise / maximise / close buttons. Only used when the OS decoration
 //! is suppressed.
 
-use iced::widget::{button, container, mouse_area, row, text};
+use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::message::{Message, WindowCmd, WindowMsg};
+use crate::ui::components::drag_area::drag_area;
 use crate::ui::dims::*;
 use crate::ui::dims::{CATEGORY_W, SIDEBAR_W};
 use crate::ui::icon;
@@ -18,32 +19,34 @@ use crate::ui::theme;
 /// container to leave room for the bar at the top.
 pub const BAR_HEIGHT: f32 = 38.0;
 
+/// Default drag region: mouse presses start the native window drag, touch
+/// presses are tracked by the app because `window::drag` only follows a
+/// mouse.
+fn drag_region<'a>() -> Element<'a, Message> {
+    drag_area(
+        container(text("").size(FONT_HIDDEN))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_mouse_press(Message::Window(WindowMsg::DragWindow))
+    .on_touch_press(|finger, position| Message::Window(WindowMsg::TouchDragStart(finger, position)))
+    .on_touch_move(|finger, position| Message::Window(WindowMsg::TouchDragMove(finger, position)))
+    .on_touch_end(|finger| Message::Window(WindowMsg::TouchDragEnd(finger)))
+    .into()
+}
+
 /// Build the title-bar element. `maximized` controls which icon the
 /// maximise/restore button shows.
 pub fn view<'a>(_theme: &iced::Theme, maximized: bool) -> Element<'a, Message> {
-    let left_seg = container(
-        mouse_area(
-            container(text("").size(FONT_HIDDEN))
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .on_press(Message::Window(WindowMsg::DragWindow)),
-    )
-    .width(Length::Fixed(SIDEBAR_W))
-    .height(Length::Fill)
-    .style(theme::style::sidebar_background);
+    let left_seg = container(drag_region())
+        .width(Length::Fixed(SIDEBAR_W))
+        .height(Length::Fill)
+        .style(theme::style::sidebar_background);
 
-    let mid_seg = container(
-        mouse_area(
-            container(text("").size(FONT_HIDDEN))
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .on_press(Message::Window(WindowMsg::DragWindow)),
-    )
-    .width(Length::Fixed(CATEGORY_W))
-    .height(Length::Fill)
-    .style(theme::style::category_background);
+    let mid_seg = container(drag_region())
+        .width(Length::Fixed(CATEGORY_W))
+        .height(Length::Fill)
+        .style(theme::style::category_background);
 
     let min_btn = button(
         container(icon::minus().size(FONT_ICON).line_height(1.0))
@@ -96,16 +99,9 @@ pub fn view<'a>(_theme: &iced::Theme, maximized: bool) -> Element<'a, Message> {
     let right_seg = container(
         row![]
             .push(
-                container(
-                    mouse_area(
-                        container(text("").size(FONT_HIDDEN))
-                            .width(Length::Fill)
-                            .height(Length::Fill),
-                    )
-                    .on_press(Message::Window(WindowMsg::DragWindow)),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill),
+                container(drag_region())
+                    .width(Length::Fill)
+                    .height(Length::Fill),
             )
             .push(min_btn)
             .push(max_btn)

@@ -5,6 +5,7 @@ use crate::app::RESIZE_QUIET_MS;
 use crate::app::{
     begin_close, finalize_close, flush_dirty, hide_to_tray, open_close_dialog, read_clipboard,
     refresh_tray, spawn_restart_if_pending, spawn_toast, sync_geometry_to_settings, Remotrix,
+    TouchDrag,
 };
 use crate::engine::EngineCmd;
 use crate::i18n::Tr;
@@ -13,6 +14,22 @@ use crate::ui::components::toast::{ToastGroup, ToastKind};
 use std::time::Duration;
 #[cfg(target_os = "windows")]
 use std::time::Instant;
+
+/// Advance the committed window origin by the finger movement since the last
+/// accepted event. Sub-pixel deltas are dropped — and not consumed, so they
+/// accumulate — because a stationary finger must never spawn `move_to` calls.
+fn advance_origin(
+    origin: iced::Point,
+    last: &mut iced::Point,
+    current: iced::Point,
+) -> Option<iced::Point> {
+    let delta = current - *last;
+    if delta.x.abs() < 0.5 && delta.y.abs() < 0.5 {
+        return None;
+    }
+    *last = current;
+    Some(origin + delta)
+}
 
 pub(crate) fn handle(state: &mut Remotrix, msg: WindowMsg) -> Task<Message> {
     match msg {
@@ -164,6 +181,112 @@ pub(crate) fn handle(state: &mut Remotrix, msg: WindowMsg) -> Task<Message> {
             }
             Task::none()
         }
+        WindowMsg::TouchDragStart(finger, position) => {
+            if state.window.wayland || state.window.touch_drag.is_some() {
+                return Task::none();
+            }
+            let Some(id) = state.window.window_id else {
+                return Task::none();
+            };
+            if state.window.maximized {
+                return iced::window::size(id).then(move |max_size| {
+                    iced::window::position(id).map(move |max_position| {
+                        Message::Window(WindowMsg::TouchDragRestore {
+                            finger,
+                            press: position,
+                            max_position,
+                            max_size,
+                        })
+                    })
+                });
+            }
+            state.window.touch_drag = Some(TouchDrag {
+                finger,
+                origin: iced::Point::ORIGIN,
+                last: position,
+                ready: false,
+            });
+            iced::window::position(id)
+                .map(move |origin| Message::Window(WindowMsg::TouchDragOrigin(finger, origin)))
+        }
+        WindowMsg::TouchDragOrigin(finger, origin) => {
+            let Some(drag) = state.window.touch_drag.as_mut() else {
+                return Task::none();
+            };
+            if drag.finger != finger {
+                return Task::none();
+            }
+            let Some(origin) = origin else {
+                return Task::none();
+            };
+            drag.origin = origin;
+            drag.ready = true;
+            Task::none()
+        }
+        WindowMsg::TouchDragMove(finger, position) => {
+            let Some(drag) = state.window.touch_drag.as_mut() else {
+                return Task::none();
+            };
+            if drag.finger != finger || !drag.ready {
+                return Task::none();
+            }
+            let Some(target) = advance_origin(drag.origin, &mut drag.last, position) else {
+                return Task::none();
+            };
+            let Some(id) = state.window.window_id else {
+                return Task::none();
+            };
+            drag.origin = target;
+            iced::window::move_to::<Message>(id, target)
+        }
+        WindowMsg::TouchDragEnd(finger) => {
+            if state
+                .window
+                .touch_drag
+                .as_ref()
+                .is_some_and(|drag| drag.finger == finger)
+            {
+                state.window.touch_drag = None;
+            }
+            Task::none()
+        }
+        WindowMsg::TouchDragRestore {
+            finger,
+            press,
+            max_position,
+            max_size,
+        } => {
+            let Some(id) = state.window.window_id else {
+                return Task::none();
+            };
+            let Some(max_position) = max_position else {
+                return Task::none();
+            };
+            if !state.window.maximized {
+                state.window.touch_drag = Some(TouchDrag {
+                    finger,
+                    origin: max_position,
+                    last: press,
+                    ready: true,
+                });
+                return Task::none();
+            }
+            let restored = state.window.window_size;
+            let ratio = (press.x / max_size.width.max(1.0)).clamp(0.0, 1.0);
+            let origin = iced::Point::new(
+                max_position.x + press.x - ratio * restored.width,
+                max_position.y,
+            );
+            state.window.maximized = false;
+            state.window.touch_drag = Some(TouchDrag {
+                finger,
+                origin,
+                last: press,
+                ready: true,
+            });
+            iced::window::toggle_maximize::<Message>(id)
+                .chain(iced::window::move_to::<Message>(id, origin))
+        }
         WindowMsg::ResizeWindow(direction) => {
             if let Some(id) = state.window.window_id {
                 return iced::window::drag_resize::<Message>(id, direction);
@@ -290,5 +413,44 @@ pub(crate) fn handle(state: &mut Remotrix, msg: WindowMsg) -> Task<Message> {
         }
         #[cfg(not(target_os = "windows"))]
         WindowMsg::ResizeTick => Task::none(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance_origin;
+    use iced::Point;
+
+    #[test]
+    fn advance_origin_moves_by_finger_delta() {
+        let mut last = Point::new(100.0, 40.0);
+        let target = advance_origin(Point::new(320.0, 210.0), &mut last, Point::new(110.0, 45.0));
+
+        assert_eq!(target, Some(Point::new(330.0, 215.0)));
+        assert_eq!(last, Point::new(110.0, 45.0));
+    }
+
+    #[test]
+    fn advance_origin_ignores_subpixel_jitter_without_consuming_it() {
+        let mut last = Point::new(10.0, 10.0);
+
+        assert_eq!(
+            advance_origin(Point::new(0.0, 0.0), &mut last, Point::new(10.2, 10.1)),
+            None
+        );
+        assert_eq!(last, Point::new(10.0, 10.0));
+
+        assert_eq!(
+            advance_origin(Point::new(0.0, 0.0), &mut last, Point::new(11.0, 10.0)),
+            Some(Point::new(1.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn advance_origin_handles_negative_window_positions() {
+        let mut last = Point::new(50.0, 50.0);
+        let target = advance_origin(Point::new(-120.0, -30.0), &mut last, Point::new(40.0, 60.0));
+
+        assert_eq!(target, Some(Point::new(-130.0, -20.0)));
     }
 }

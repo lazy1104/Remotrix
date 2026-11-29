@@ -287,6 +287,14 @@ Operator-visible side-effects of trusting the extension:
   403/302 and the task ends in `error`. When that happens the GUI now shows
   a toast containing the aria2 `error_code` / `error_message`, so the
   diagnostic no longer lives only in the system notification / engine log.
+- The "added from browser" **system notification deliberately carries no file
+  name**. `EngineEvent::Added` derives its `name` from the URL basename (until
+  aria2's first `tellStatus` replaces it with the real `files[0].path` name), so
+  download endpoints whose last path segment is a UUID / `download` would put
+  that placeholder in the OS notification, where it cannot be corrected after
+  the fact. The in-app toast keeps showing the name (transient, and the task
+  card refreshes within a tick); the notification only says the download
+  started. Do not "fix" this by re-adding `{ $name }` to `download-added`.
 
 ## Multi-line text boxes need `Wrapping::WordOrGlyph`
 The multi-line editors (Add dialog URL box, Settings → Network → User-Agent, Settings → BT →
@@ -319,6 +327,34 @@ while their popover is open (`src/ui/components/speed_hud.rs`, `src/ui/sidebar.r
 `src/ui/settings/general.rs`); closing is handled by the popover's outside-click handler. Keep
 this contract: an open popover's anchor button must not publish a toggle. The right-click context
 menu has no persistent anchor button and is unaffected.
+
+## Window drag on touch screens has to bypass `window::drag`
+The custom title bar (`src/ui/title_bar.rs`) suppresses OS decorations, so dragging it goes through
+`WindowMsg::DragWindow` → `iced::window::drag` → `winit::Window::drag_window()`. That winit call is
+mouse-only on every backend: Windows posts `WM_NCLBUTTONDOWN(HTCAPTION)` and lets the system modal
+loop track the mouse (`ReleaseCapture` + `GetKeyState(VK_LBUTTON)`), Wayland reuses the last
+**pointer** button serial (`// TODO handle touch serials`), X11 grabs the virtual core pointer.
+winit also registers the window for touch input (`RegisterTouchWindow`), so Windows never promotes
+touch to legacy mouse messages, while `iced_widget::mouse_area` maps `Touch::FingerPressed` onto the
+same `on_press` callback as a left click — the press fires, the drag does nothing.
+
+Title bar hit areas therefore use `components::drag_area::DragArea`
+(`src/ui/components/drag_area.rs`): left button presses still publish `DragWindow` (native drag keeps
+Aero Snap and double-click/maximize), while touch presses are tracked by finger id and turned into
+`TouchDragStart/Move/End`. The app then moves the window itself with `window::move_to`, using
+incremental finger deltas (`advance_origin` in `src/update/window.rs`). Deltas are mandatory: the
+finger's client position is measured against the window we keep moving, so "start position + total
+delta" arithmetic oscillates instead of following the finger. `TouchDragRestore` first restores a
+maximized window and re-centres it under the finger.
+
+Constraints to keep in mind:
+- Wayland offers no way to move a window programmatically (`window::Action::Move` is unsupported), so
+  `TouchDragStart` is ignored when `state.window.wayland` is true. Fixing it needs upstream winit
+  touch serials.
+- The resize frame (`src/ui/resize_frame.rs`) still calls `window::drag_resize`, which is just as
+  mouse-only; touch resize is not implemented.
+- Do not go back to `mouse_area` for the title bar: it cannot tell a finger from a mouse button, and
+  a touch-initiated native drag may latch winit's internal `dragging` flag.
 
 ## Toast action buttons: `Toast.actions` is a list, and the card truncates its message
 `Toast` (`src/ui/components/toast.rs`) carries `actions: Vec<(ToastAction, String)>` — a **list**,

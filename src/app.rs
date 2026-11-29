@@ -219,6 +219,15 @@ pub(crate) struct UpdateDialogState {
     pub(crate) active_tab: usize,
 }
 
+/// In-flight touch drag of the window chrome. `origin` is the last window
+/// position we committed, `last` the finger position that produced it.
+pub(crate) struct TouchDrag {
+    pub(crate) finger: iced::touch::Finger,
+    pub(crate) origin: iced::Point,
+    pub(crate) last: iced::Point,
+    pub(crate) ready: bool,
+}
+
 pub(crate) struct WindowState {
     pub(crate) maximized: bool,
     pub(crate) show_close_dialog: bool,
@@ -232,6 +241,7 @@ pub(crate) struct WindowState {
     pub(crate) closing: bool,
     pub(crate) hidden_to_tray: bool,
     pub(crate) wayland: bool,
+    pub(crate) touch_drag: Option<TouchDrag>,
     #[cfg(target_os = "windows")]
     pub(crate) resizing: bool,
     #[cfg(target_os = "windows")]
@@ -253,6 +263,7 @@ impl WindowState {
             closing: false,
             hidden_to_tray: false,
             wayland: is_wayland(),
+            touch_drag: None,
             #[cfg(target_os = "windows")]
             resizing: false,
             #[cfg(target_os = "windows")]
