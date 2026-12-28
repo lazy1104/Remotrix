@@ -168,6 +168,18 @@ pub(crate) fn dispatch(state: &mut Remotrix, message: Message) -> Task<Message> 
             crate::ui::scroll_anim::note_scroll(id, std::time::Instant::now());
             Task::none()
         }
+        Message::TaskListScrolled {
+            offset_y,
+            viewport_height,
+        } => {
+            state.task_list_scroll_offset = offset_y;
+            state.task_list_viewport_height = viewport_height;
+            crate::ui::scroll_anim::note_scroll(
+                iced::widget::Id::new(crate::ui::task_list::TASK_LIST_BODY_ID),
+                std::time::Instant::now(),
+            );
+            Task::none()
+        }
         Message::Noop => Task::none(),
         Message::TaskRowEntered(gid) => {
             state.hovered_task_gid = Some(gid);
@@ -194,5 +206,6 @@ pub(crate) fn dispatch(state: &mut Remotrix, message: Message) -> Task<Message> 
         } else {
             0.0
         });
+    state.refresh_task_list_cache();
     task
 }

@@ -8,34 +8,44 @@
 use crate::message::{SortField, SortOrder};
 use crate::task::DownloadTask;
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortKey {
+    AddedTime(i64),
+    Name(String),
+    Size(u64),
+    Progress(i32),
+    Status(u8),
+}
+
+fn sort_key(task: &DownloadTask, field: SortField) -> SortKey {
+    match field {
+        SortField::AddedTime => SortKey::AddedTime(task.added_at),
+        SortField::Name => SortKey::Name(task.name.to_lowercase()),
+        SortField::Size => SortKey::Size(task.total),
+        SortField::Progress => {
+            let bits = task.progress_pct().to_bits() as i32;
+            SortKey::Progress(bits ^ (((bits >> 31) as u32) >> 1) as i32)
+        }
+        SortField::Status => SortKey::Status(status_rank(task.status)),
+    }
+}
+
 /// Sort a slice of task references by `field` and `order`.
 ///
 /// Returns a freshly-allocated `Vec`; the input slice is not modified.
-/// When `order` is [`SortOrder::Desc`] the comparison is reversed, except for
-/// `Status` where the rank is computed once per side.
+/// Each task's comparison key is computed once, so case-insensitive name
+/// sorting allocates one lowercased string per task instead of one per
+/// comparison.
 pub fn sort_tasks<'a>(
     tasks: &[&'a DownloadTask],
     field: SortField,
     order: SortOrder,
 ) -> Vec<&'a DownloadTask> {
     let mut sorted = tasks.to_vec();
-    sorted.sort_by(|a, b| {
-        let cmp = match field {
-            SortField::AddedTime => a.added_at.cmp(&b.added_at),
-            SortField::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortField::Size => a.total.cmp(&b.total),
-            SortField::Progress => a.progress_pct().total_cmp(&b.progress_pct()),
-            SortField::Status => {
-                let sa = status_rank(a.status);
-                let sb = status_rank(b.status);
-                sa.cmp(&sb)
-            }
-        };
-        match order {
-            SortOrder::Asc => cmp,
-            SortOrder::Desc => cmp.reverse(),
-        }
-    });
+    match order {
+        SortOrder::Asc => sorted.sort_by_cached_key(|t| sort_key(t, field)),
+        SortOrder::Desc => sorted.sort_by_cached_key(|t| std::cmp::Reverse(sort_key(t, field))),
+    }
     sorted
 }
 

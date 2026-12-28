@@ -32,6 +32,7 @@ pub(crate) fn handle(state: &mut Remotrix, msg: TaskMsg) -> Task<Message> {
             Task::none()
         }
         TaskMsg::RedownloadTask(gid) => {
+            state.mark_task_list_dirty();
             state.tracking.paused_gids.remove(&gid);
             state.tracking.torrent_followed.remove(&gid);
             // A re-download reuses the original gid, so the task is already
@@ -417,6 +418,7 @@ pub(crate) fn handle(state: &mut Remotrix, msg: TaskMsg) -> Task<Message> {
             size,
             name,
         } => {
+            state.mark_task_list_dirty();
             if let Some(t) = state.tasks.get_mut(&gid) {
                 if size.is_some() && size != t.metadata_probe_size {
                     t.metadata_probe_size = size;

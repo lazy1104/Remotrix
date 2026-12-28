@@ -343,6 +343,7 @@ pub struct Remotrix {
     pub(crate) settings_cat: SettingsCategory,
     pub(crate) tasks: HashMap<String, DownloadTask>,
     pub(crate) task_order: Vec<String>,
+    pub(crate) task_list: crate::ui::task_list::TaskListCache,
     pub(crate) handle: EngineHandle,
     pub(crate) event_rx_slot: Arc<Mutex<Option<EventRx>>>,
     pub(crate) wake_rx_slot: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<Message>>>>,
@@ -371,6 +372,8 @@ pub struct Remotrix {
     pub(crate) sort_field: SortField,
     pub(crate) sort_order: SortOrder,
     pub(crate) search_query: String,
+    pub(crate) task_list_scroll_offset: f32,
+    pub(crate) task_list_viewport_height: f32,
     pub(crate) ua_editor: text_editor::Content,
     pub(crate) bt_tracker_editor: text_editor::Content,
     pub(crate) db: Option<Db>,
@@ -414,6 +417,23 @@ pub struct Remotrix {
     pub(crate) custom_color_picker_open: bool,
     pub(crate) custom_color_anchor: iced::Point,
     pub(crate) cached_system_accent: Option<iced::Color>,
+}
+
+impl Remotrix {
+    pub(crate) fn mark_task_list_dirty(&mut self) {
+        self.task_list.mark_dirty();
+    }
+
+    pub(crate) fn refresh_task_list_cache(&mut self) {
+        self.task_list.refresh(
+            &self.tasks,
+            &self.task_order,
+            self.task_filter,
+            self.sort_field,
+            self.sort_order,
+            &self.search_query,
+        );
+    }
 }
 
 pub fn init() -> (Remotrix, Task<Message>) {
@@ -507,6 +527,7 @@ pub fn init() -> (Remotrix, Task<Message>) {
         settings_cat: SettingsCategory::General,
         tasks,
         task_order,
+        task_list: crate::ui::task_list::TaskListCache::new(),
         handle,
         event_rx_slot: Arc::new(Mutex::new(Some(event_rx))),
         wake_rx_slot: Arc::new(Mutex::new(Some(wake_rx))),
@@ -541,6 +562,8 @@ pub fn init() -> (Remotrix, Task<Message>) {
         sort_field: SortField::AddedTime,
         sort_order: SortOrder::Desc,
         search_query: String::new(),
+        task_list_scroll_offset: 0.0,
+        task_list_viewport_height: (window_h - 240.0).max(240.0),
         ua_editor,
         bt_tracker_editor,
         db,
@@ -608,6 +631,7 @@ pub fn init() -> (Remotrix, Task<Message>) {
     );
 
     refresh_tray(&mut state);
+    state.refresh_task_list_cache();
 
     if db_open_failed {
         state.toasts.spawn(
@@ -880,6 +904,7 @@ pub(crate) fn finalize_task_removal(state: &mut Remotrix, gid: &str) {
     state.tracking.paused_gids.remove(gid);
     state.progress_anim.remove(gid);
     state.task_order.retain(|g| g != gid);
+    state.task_list.mark_dirty();
     state.tracking.dirty.remove(gid);
     state.pending_removals.remove(gid);
     state.card_anim.remove(gid);

@@ -971,15 +971,29 @@ impl Tr {
 
 pub struct Fluent {
     pub locale: Locale,
+    cache: std::sync::RwLock<std::collections::HashMap<&'static str, String>>,
 }
 
 impl Fluent {
     pub fn new(locale: Locale) -> Self {
-        Self { locale }
+        Self {
+            locale,
+            cache: std::sync::RwLock::new(std::collections::HashMap::new()),
+        }
     }
 
     pub fn get(&self, key: Tr) -> String {
-        LOCALES.lookup(self.locale.langid(), key.key())
+        let key_str = key.key();
+        if let Ok(cache) = self.cache.read() {
+            if let Some(value) = cache.get(key_str) {
+                return value.clone();
+            }
+        }
+        let value = LOCALES.lookup(self.locale.langid(), key_str);
+        if let Ok(mut cache) = self.cache.write() {
+            cache.insert(key_str, value.clone());
+        }
+        value
     }
 
     pub fn get_args<'a>(

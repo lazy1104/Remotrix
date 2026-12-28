@@ -21,6 +21,7 @@ use crate::ui::theme;
 ///
 /// All four fields are populated by the app each time the task list
 /// changes; missing entries are simply rendered without a count.
+#[derive(Default)]
 pub struct Counts {
     pub all: usize,
     pub downloading: usize,

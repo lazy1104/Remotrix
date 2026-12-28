@@ -15,6 +15,7 @@ use crate::message::{
 use crate::ui::components::toast::{ToastGroup, ToastKind};
 
 pub(crate) fn handle_sort(state: &mut Remotrix, msg: SortMsg) -> Task<Message> {
+    state.mark_task_list_dirty();
     match msg {
         SortMsg::SortSelected(field) => {
             state.sort_field = field;
@@ -285,6 +286,7 @@ pub(crate) fn handle_nav(state: &mut Remotrix, msg: NavMsg) -> Task<Message> {
         }
         NavMsg::SetTaskFilter(filter) => {
             state.task_filter = filter;
+            state.mark_task_list_dirty();
             pill_to_index(state, filter.index());
             Task::none()
         }

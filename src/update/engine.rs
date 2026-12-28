@@ -254,6 +254,7 @@ fn handle_event(state: &mut Remotrix, event: EngineEvent) -> Task<Message> {
             from_browser,
             from_sync,
         } => {
+            state.mark_task_list_dirty();
             tracing::info!(?gid, ?name, from_browser, from_sync, "ui: task added");
             state.tracking.synced_gids.insert(gid.clone());
             if !from_sync {
@@ -376,6 +377,7 @@ fn handle_event(state: &mut Remotrix, event: EngineEvent) -> Task<Message> {
             error_code,
             error_message,
         } => {
+            state.mark_task_list_dirty();
             refresh_tray(state);
             state.tracking.synced_gids.insert(gid.clone());
             let was_download_complete = state.tracking.completion_toasted.contains(&gid);

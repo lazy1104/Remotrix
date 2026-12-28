@@ -122,6 +122,10 @@ pub enum Message {
     Shutdown(ShutdownMsg),
     ScrollAnimTick,
     ScrollableScrolled(iced::widget::Id),
+    TaskListScrolled {
+        offset_y: f32,
+        viewport_height: f32,
+    },
     SpeedLimitDebounceTick,
     BorderAnimTick,
     ThemeTick(std::time::Instant),

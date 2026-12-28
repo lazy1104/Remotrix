@@ -3,9 +3,7 @@ use iced::widget::{column, container, row, stack};
 use iced::{Element, Length, Padding, Vector};
 
 use crate::app::{ctx_value, Remotrix};
-use crate::message::{CtxTarget, Message, Page, SettingsMsg, ShutdownMsg, TaskFilter};
-use crate::task::{DownloadTask, TaskStatus};
-use crate::ui::category_bar::Counts;
+use crate::message::{CtxTarget, Message, Page, SettingsMsg, ShutdownMsg};
 use crate::ui::components::ctx_menu;
 use crate::ui::dims::{CATEGORY_W, PADDING_CARD, SIDEBAR_W};
 use crate::ui::theme;
@@ -16,29 +14,7 @@ const COLOR_POPOVER_WIDTH: f32 = 280.0;
 const COLOR_POPOVER_GAP: f32 = 8.0;
 
 pub fn view(state: &Remotrix) -> Element<'_, Message> {
-    let counts = Counts {
-        all: state.tasks.len(),
-        downloading: state
-            .tasks
-            .values()
-            .filter(|t| {
-                matches!(
-                    t.status,
-                    TaskStatus::Active | TaskStatus::Waiting | TaskStatus::Paused
-                )
-            })
-            .count(),
-        completed: state
-            .tasks
-            .values()
-            .filter(|t| matches!(t.status, TaskStatus::Completed))
-            .count(),
-        failed: state
-            .tasks
-            .values()
-            .filter(|t| matches!(t.status, TaskStatus::Error))
-            .count(),
-    };
+    let counts = &state.task_list.counts;
 
     let t = &state.theme;
     #[cfg(target_os = "windows")]
@@ -55,7 +31,7 @@ pub fn view(state: &Remotrix) -> Element<'_, Message> {
         state.page,
         state.task_filter,
         state.settings_cat,
-        &counts,
+        counts,
         &state.filter_pill,
     );
 
@@ -67,44 +43,23 @@ pub fn view(state: &Remotrix) -> Element<'_, Message> {
         .into();
 
     let right_col_inner: Element<'_, Message> = match state.page {
-        Page::Tasks => {
-            let query = state.search_query.trim().to_lowercase();
-            let filtered: Vec<&DownloadTask> = state
-                .task_order
-                .iter()
-                .filter_map(|gid| state.tasks.get(gid))
-                .filter(|t| match state.task_filter {
-                    TaskFilter::All => true,
-                    TaskFilter::Downloading => matches!(
-                        t.status,
-                        TaskStatus::Active | TaskStatus::Waiting | TaskStatus::Paused
-                    ),
-                    TaskFilter::Completed => matches!(t.status, TaskStatus::Completed),
-                    TaskFilter::Failed => matches!(t.status, TaskStatus::Error),
-                })
-                .filter(|t| {
-                    query.is_empty()
-                        || t.name.to_lowercase().contains(&query)
-                        || t.url.to_lowercase().contains(&query)
-                })
-                .collect();
-            let sorted = crate::ui::sort::sort_tasks(&filtered, state.sort_field, state.sort_order);
-            crate::ui::task_list::view(
-                &state.fluent,
-                t,
-                &sorted,
-                !state.tasks.is_empty(),
-                state.task_filter,
-                state.sort_field,
-                state.sort_order,
-                state.sort_menu_open,
-                &state.search_query,
-                &state.progress_anim,
-                &state.card_anim,
-                &state.input_cursors,
-                state.hovered_task_gid.as_deref(),
-            )
-        }
+        Page::Tasks => crate::ui::task_list::view(
+            &state.fluent,
+            t,
+            &state.task_list.visible,
+            &state.tasks,
+            state.task_filter,
+            state.sort_field,
+            state.sort_order,
+            state.sort_menu_open,
+            &state.search_query,
+            &state.progress_anim,
+            &state.card_anim,
+            &state.input_cursors,
+            state.hovered_task_gid.as_deref(),
+            state.task_list_scroll_offset,
+            state.task_list_viewport_height,
+        ),
         Page::Settings => {
             let ctx = crate::ui::settings_page::SettingsPageContext {
                 fluent: &state.fluent,
