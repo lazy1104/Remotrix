@@ -980,6 +980,12 @@ impl Fluent {
         }
     }
 
+    pub fn clear_cache(&self) {
+        if let Ok(mut cache) = self.cache.write() {
+            cache.clear();
+        }
+    }
+
     pub fn get(&self, key: Tr) -> String {
         let key_str = key.key();
         if let Ok(cache) = self.cache.read() {

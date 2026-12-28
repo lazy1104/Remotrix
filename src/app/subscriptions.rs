@@ -224,6 +224,7 @@ pub(crate) fn signal_stream() -> impl iced::futures::Stream<Item = Message> {
 }
 
 pub fn subscription(state: &Remotrix) -> Subscription<Message> {
+    let hidden = state.window.hidden_to_tray;
     let engine =
         Subscription::run_with(EventSlot(state.event_rx_slot.clone()), build_engine_stream);
 
@@ -270,8 +271,12 @@ pub fn subscription(state: &Remotrix) -> Subscription<Message> {
         _ => None,
     });
 
-    let flush = iced::time::every(Duration::from_millis(1000))
-        .map(|_| Message::Window(WindowMsg::FlushDirty));
+    let flush_interval = if hidden {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_millis(1000)
+    };
+    let flush = iced::time::every(flush_interval).map(|_| Message::Window(WindowMsg::FlushDirty));
 
     let resizes = iced::window::resize_events()
         .map(|(_id, size)| Message::Window(WindowMsg::WindowResized(size)));
@@ -284,17 +289,21 @@ pub fn subscription(state: &Remotrix) -> Subscription<Message> {
         Subscription::none()
     };
 
-    let persist_periodic = iced::time::every(Duration::from_millis(2000))
-        .map(|_| Message::Window(WindowMsg::PersistWindowGeometry));
+    let persist_periodic = if hidden {
+        Subscription::none()
+    } else {
+        iced::time::every(Duration::from_millis(2000))
+            .map(|_| Message::Window(WindowMsg::PersistWindowGeometry))
+    };
 
-    let refresh = if state.details.is_visible() {
+    let refresh = if !hidden && state.details.is_visible() {
         iced::time::every(Duration::from_millis(2000))
             .map(|_| Message::Task(TaskMsg::RefreshTaskDetails))
     } else {
         Subscription::none()
     };
 
-    let toast_tick = if state.toasts.toasts.iter().any(|t| t.remaining.is_some()) {
+    let toast_tick = if !hidden && state.toasts.toasts.iter().any(|t| t.remaining.is_some()) {
         iced::time::every(Duration::from_millis(200)).map(|_| Message::Toast(ToastMsg::ToastTick))
     } else {
         Subscription::none()
@@ -349,19 +358,20 @@ pub fn subscription(state: &Remotrix) -> Subscription<Message> {
         Subscription::none()
     };
 
-    let scroll_anim_tick = if crate::ui::scroll_anim::is_any_active() {
+    let scroll_anim_tick = if !hidden && crate::ui::scroll_anim::is_any_active() {
         iced::time::every(Duration::from_millis(16)).map(|_| Message::ScrollAnimTick)
     } else {
         Subscription::none()
     };
 
-    let border_anim_tick = if is_background_busy(state) || state.border_anim.is_animating() {
-        iced::time::every(Duration::from_millis(16)).map(|_| Message::BorderAnimTick)
-    } else {
-        Subscription::none()
-    };
+    let border_anim_tick =
+        if !hidden && (is_background_busy(state) || state.border_anim.is_animating()) {
+            iced::time::every(Duration::from_millis(16)).map(|_| Message::BorderAnimTick)
+        } else {
+            Subscription::none()
+        };
 
-    let theme_tick = if state.theme_anim.is_animating() {
+    let theme_tick = if !hidden && state.theme_anim.is_animating() {
         iced::time::every(Duration::from_millis(16)).map(Message::ThemeTick)
     } else {
         Subscription::none()

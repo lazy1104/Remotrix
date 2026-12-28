@@ -113,6 +113,10 @@ pub(crate) fn handle(state: &mut Remotrix, msg: WindowMsg) -> Task<Message> {
             Task::none()
         }
         WindowMsg::WindowFocused(id) => {
+            if state.window.hidden_to_tray {
+                state.window.hidden_to_tray = false;
+                refresh_tray(state);
+            }
             if state.window.window_id.is_none() || state.window.window_id == Some(id) {
                 return read_clipboard(state);
             }

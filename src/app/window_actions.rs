@@ -101,6 +101,8 @@ pub(crate) fn hide_to_tray(state: &mut Remotrix) -> Task<Message> {
     state.window.close_dialog_anim = None;
     state.window.close_dialog_dismissing = false;
     state.window.hidden_to_tray = true;
+    flush_dirty(state);
+    clear_background_caches(state);
     refresh_tray(state);
     tracing::info!(
         wayland = state.window.wayland,
@@ -115,6 +117,21 @@ pub(crate) fn hide_to_tray(state: &mut Remotrix) -> Task<Message> {
     } else {
         iced::window::set_mode::<Message>(id, iced::window::Mode::Hidden)
     }
+}
+
+fn clear_background_caches(state: &mut Remotrix) {
+    let pending: Vec<String> = state.pending_removals.iter().cloned().collect();
+    for gid in pending {
+        crate::app::finalize_task_removal(state, &gid);
+    }
+    state.progress_anim.clear();
+    state.card_anim.clear();
+    state.hovered_task_gid = None;
+    state.ctx_menu = None;
+    state.ctx_open = None;
+    state.sort_menu_open = false;
+    state.toasts.clear_transient();
+    state.fluent.clear_cache();
 }
 
 pub(crate) fn restore_window_from_tray_wayland(state: &mut Remotrix) -> Task<Message> {

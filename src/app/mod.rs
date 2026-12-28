@@ -142,5 +142,8 @@ pub(crate) fn cursor_position() -> iced::Point {
 static LAST_BUSY_TERMS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 pub fn view(state: &Remotrix) -> Element<'_, Message> {
+    if state.window.hidden_to_tray {
+        return iced::widget::Space::new().into();
+    }
     crate::ui::view::view(state)
 }

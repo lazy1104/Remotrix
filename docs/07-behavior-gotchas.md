@@ -507,3 +507,21 @@ mandatory:
 After `WatchdogReaddRequested`, `TrayManager::recreate` builds a fresh `ldtray` tray; because
 `ldtray` starts lazily in its pump thread, the UI schedules `WatchdogRetry` health checks (via
 `TrayManager::is_alive`) and retries the recreate up to a few times if Explorer was not ready yet.
+
+## Hidden-to-tray mode pauses UI work
+`WindowState.hidden_to_tray` is not only a close-flow flag: while it is true, `app::view` returns an
+empty `Space` (so Iced does not rebuild the full task list/settings tree on background events), and
+`app::subscription` drops non-essential timers (`PersistWindowGeometry`, details refresh, toast /
+scroll / border / theme animation ticks) while keeping engine/wake/tray/extension streams,
+background update checks, tracker/ED2K sync, speed-limit deadlines and shutdown timers alive. The
+DB dirty flush drops from 1 s to 5 s instead of stopping completely.
+
+`hide_to_tray` flushes dirty rows, finalizes pending removals, clears `progress_anim` / `card_anim`,
+transient toasts, hover/context-menu state and the `Fluent` lookup cache, then refreshes the tray.
+When a window gains focus while `hidden_to_tray` is set (the Wayland minimize-restore path can do
+this without going through the tray menu), `WindowMsg::WindowFocused` clears the flag and refreshes
+the tray so the full view is rendered again.
+
+Note: this reduces hidden CPU and some widget-cache memory, but Iced/WGPU still keeps the hidden
+window surface/renderer/device alive; a real background memory drop would require closing/recreating
+the window or choosing a lighter renderer.

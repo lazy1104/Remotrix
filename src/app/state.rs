@@ -66,6 +66,15 @@ impl ToastManager {
         self.push(toast)
     }
 
+    pub(crate) fn clear_transient(&mut self) {
+        self.toasts.retain(|t| t.close_after.is_none());
+        if let Some(h) = self.hovered_toast_id {
+            if !self.toasts.iter().any(|t| t.id == h) {
+                self.hovered_toast_id = None;
+            }
+        }
+    }
+
     pub(crate) fn dismiss(&mut self, id: u64) {
         for t in &mut self.toasts {
             if t.id == id && !t.dismissing {
