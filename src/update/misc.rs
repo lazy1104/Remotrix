@@ -197,9 +197,31 @@ pub(crate) fn handle_tray(state: &mut Remotrix, msg: TrayMsg) -> Task<Message> {
             tracing::info!("tray watchdog: re-adding tray icon");
             state.tray.recreate(state.tray_tx.clone());
             refresh_tray(state);
-            Task::none()
+            tray_watchdog_retry_task(0)
+        }
+        TrayMsg::WatchdogRetry(attempt) => {
+            if state.tray.is_alive() {
+                return Task::none();
+            }
+            if attempt >= 4 {
+                tracing::warn!(attempt, "tray icon did not recover after Explorer restart");
+                return Task::none();
+            }
+            tracing::warn!(attempt, "tray icon not alive after recreate; retrying");
+            state.tray.recreate(state.tray_tx.clone());
+            refresh_tray(state);
+            tray_watchdog_retry_task(attempt + 1)
         }
     }
+}
+
+fn tray_watchdog_retry_task(attempt: u8) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        },
+        move |_| Message::Tray(TrayMsg::WatchdogRetry(attempt)),
+    )
 }
 
 pub(crate) fn handle_extension(state: &mut Remotrix, msg: ExtensionMsg) -> Task<Message> {

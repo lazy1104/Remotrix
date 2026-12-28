@@ -489,3 +489,21 @@ Consequences to keep in mind:
   keeps its historic behaviour of forwarding the raw "重命名" value, so a value that is accepted
   when creating a task may be dropped when re-downloading — deliberate, since the re-download
   value can come from a server-provided file name.
+
+## Windows tray watchdog must be a hidden top-level window on its own thread
+The Explorer-restart recovery path (`src/platform/tray_watchdog.rs`) listens for the
+`TaskbarCreated` broadcast and asks the UI to recreate the `ldtray` tray. Two Win32 details are
+mandatory:
+
+- The watchdog window must **not** use `HWND_MESSAGE`: message-only windows do not receive
+  `HWND_BROADCAST` messages such as `TaskbarCreated`. It is created as a hidden top-level window
+  (`WS_EX_TOOLWINDOW`, no `WS_VISIBLE`, null parent).
+- The window must be created **inside the watchdog thread** that owns the `GetMessage` loop.
+  Creating it on the iced/main thread puts its message queue on the main thread (while the watchdog
+  thread blocks on an empty queue) and makes `PostMessage(hwnd, WM_QUIT)` on shutdown post to the
+  wrong queue. The watchdog thread sends the created `HWND` back to the caller so `stop()` can post
+  `WM_QUIT` and join cleanly.
+
+After `WatchdogReaddRequested`, `TrayManager::recreate` builds a fresh `ldtray` tray; because
+`ldtray` starts lazily in its pump thread, the UI schedules `WatchdogRetry` health checks (via
+`TrayManager::is_alive`) and retries the recreate up to a few times if Explorer was not ready yet.

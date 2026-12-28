@@ -4,7 +4,9 @@
 
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc as std_mpsc, OnceLock};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use libloading::{Library, Symbol};
 
@@ -50,7 +52,7 @@ struct Msg {
 const WM_QUIT: u32 = 0x0012;
 const WM_DESTROY: u32 = 0x0002;
 const GWLP_USERDATA: i32 = -21;
-const HWND_MESSAGE: isize = -3;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const IDC_ARROW: *const u16 = 32512usize as *const u16;
 
 const TASKBAR_CREATED_NAME: &[u16] = &[
@@ -148,8 +150,12 @@ impl Win {
     }
 }
 
+type MsgSender = tokio::sync::mpsc::UnboundedSender<Message>;
+
 static WIN_SLOT: AtomicUsize = AtomicUsize::new(0);
 static TASKBAR_CREATED_MSG: AtomicUsize = AtomicUsize::new(0);
+static DEF_WNDPROC_W: OnceLock<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT> =
+    OnceLock::new();
 
 pub struct TrayWatchdog {
     hwnd: HWND,
@@ -161,7 +167,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if taskbar_msg != 0 && msg == taskbar_msg {
         let tx_ptr = WIN_SLOT.load(Ordering::SeqCst);
         if tx_ptr != 0 {
-            let tx = &*(tx_ptr as *const tokio::sync::mpsc::UnboundedSender<Message>);
+            let tx = &*(tx_ptr as *const MsgSender);
             tracing::info!("tray watchdog: TaskbarCreated received, requesting re-add");
             let _ = tx.send(Message::Tray(TrayMsg::WatchdogReaddRequested));
         }
@@ -170,100 +176,119 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     if msg == WM_DESTROY {
         return 0;
     }
-    match unsafe { Win::load() } {
-        Ok(win) => unsafe { (win.def_window_proc_w)(hwnd, msg, wparam, lparam) },
-        Err(_) => 0,
+    match DEF_WNDPROC_W.get() {
+        Some(def) => unsafe { def(hwnd, msg, wparam, lparam) },
+        None => 0,
     }
 }
 
 impl TrayWatchdog {
-    pub fn start(tx: tokio::sync::mpsc::UnboundedSender<Message>) -> Option<Self> {
-        let win = match unsafe { Win::load() } {
-            Ok(w) => w,
+    pub fn start(tx: MsgSender) -> Option<Self> {
+        let (ready_tx, ready_rx) = std_mpsc::channel::<Option<isize>>();
+        let tx_ptr = Box::into_raw(Box::new(tx)) as isize;
+        let class_name_static: &'static [u16; 64] = &CLASS_NAME;
+        let thread = match std::thread::Builder::new()
+            .name("remotrix-tray-watchdog".into())
+            .spawn(move || {
+                let win = match unsafe { Win::load() } {
+                    Ok(w) => w,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "tray watchdog: user32 load failed");
+                        let _ = ready_tx.send(None);
+                        unsafe { drop(Box::from_raw(tx_ptr as *mut MsgSender)) };
+                        return;
+                    }
+                };
+                let _ = DEF_WNDPROC_W.set(win.def_window_proc_w);
+                let class_name_ptr = CLASS_NAME.as_ptr();
+                let hinstance = unsafe { (win.get_module_handle_w)(std::ptr::null()) };
+                let cursor = unsafe { (win.load_cursor_w)(std::ptr::null_mut(), IDC_ARROW) };
+                let wc = WndClassExW {
+                    cb_size: std::mem::size_of::<WndClassExW>() as u32,
+                    style: 0,
+                    lpfn_wnd_proc: Some(wndproc),
+                    cb_cls_extra: 0,
+                    cb_wnd_extra: 0,
+                    h_instance: hinstance,
+                    h_icon: std::ptr::null_mut(),
+                    h_cursor: cursor,
+                    hbr_background: std::ptr::null_mut(),
+                    lpsz_menu_name: std::ptr::null(),
+                    lpsz_class_name: class_name_ptr,
+                    h_icon_sm: std::ptr::null_mut(),
+                };
+                let atom = unsafe { (win.register_class_ex_w)(&wc) };
+                if atom == 0 {
+                    tracing::warn!("tray watchdog: RegisterClassExW failed");
+                    let _ = ready_tx.send(None);
+                    unsafe { drop(Box::from_raw(tx_ptr as *mut MsgSender)) };
+                    return;
+                }
+                let title = wide_cstr("Remotrix Tray Watchdog");
+                // A hidden top-level window (NOT HWND_MESSAGE) is required: message-only
+                // windows do not receive HWND_BROADCAST messages like TaskbarCreated.
+                let hwnd = unsafe {
+                    (win.create_window_ex_w)(
+                        WS_EX_TOOLWINDOW,
+                        class_name_ptr,
+                        title.as_ptr(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        hinstance,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if hwnd.is_null() {
+                    tracing::warn!("tray watchdog: CreateWindowExW failed");
+                    unsafe {
+                        let _ = (win.unregister_class_w)(class_name_ptr, hinstance);
+                    }
+                    let _ = ready_tx.send(None);
+                    unsafe { drop(Box::from_raw(tx_ptr as *mut MsgSender)) };
+                    return;
+                }
+                unsafe {
+                    (win.set_window_long_ptr_w)(hwnd, GWLP_USERDATA, tx_ptr);
+                }
+                let taskbar =
+                    unsafe { (win.register_window_message_w)(TASKBAR_CREATED_NAME.as_ptr()) };
+                TASKBAR_CREATED_MSG.store(taskbar as usize, Ordering::SeqCst);
+                WIN_SLOT.store(tx_ptr as usize, Ordering::SeqCst);
+                if ready_tx.send(Some(hwnd as isize)).is_err() {
+                    unsafe {
+                        let _ = (win.destroy_window)(hwnd);
+                        let _ = (win.unregister_class_w)(class_name_ptr, hinstance);
+                    }
+                    WIN_SLOT.store(0, Ordering::SeqCst);
+                    TASKBAR_CREATED_MSG.store(0, Ordering::SeqCst);
+                    unsafe { drop(Box::from_raw(tx_ptr as *mut MsgSender)) };
+                    return;
+                }
+                run_message_loop(&win, hwnd, class_name_static, hinstance, tx_ptr);
+            }) {
+            Ok(t) => t,
             Err(e) => {
-                tracing::warn!(error = %e, "tray watchdog: user32 load failed");
+                tracing::warn!(error = %e, "tray watchdog: thread spawn failed");
+                unsafe { drop(Box::from_raw(tx_ptr as *mut MsgSender)) };
                 return None;
             }
         };
-
-        let class_name_ptr = CLASS_NAME.as_ptr();
-        let hinstance = unsafe { (win.get_module_handle_w)(std::ptr::null()) };
-        let cursor = unsafe { (win.load_cursor_w)(std::ptr::null_mut(), IDC_ARROW) };
-        let wc = WndClassExW {
-            cb_size: std::mem::size_of::<WndClassExW>() as u32,
-            style: 0,
-            lpfn_wnd_proc: Some(wndproc),
-            cb_cls_extra: 0,
-            cb_wnd_extra: 0,
-            h_instance: hinstance,
-            h_icon: std::ptr::null_mut(),
-            h_cursor: cursor,
-            hbr_background: std::ptr::null_mut(),
-            lpsz_menu_name: std::ptr::null(),
-            lpsz_class_name: class_name_ptr,
-            h_icon_sm: std::ptr::null_mut(),
-        };
-        let atom = unsafe { (win.register_class_ex_w)(&wc) };
-        if atom == 0 {
-            tracing::warn!("tray watchdog: RegisterClassExW failed");
-            return None;
-        }
-
-        let tx_box = Box::new(tx);
-        let tx_ptr = Box::into_raw(tx_box) as isize;
-        WIN_SLOT.store(tx_ptr as usize, Ordering::SeqCst);
-
-        let title = wide_cstr("Remotrix Tray Watchdog");
-        let hwnd = unsafe {
-            (win.create_window_ex_w)(
-                0,
-                class_name_ptr,
-                title.as_ptr(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE as HWND,
-                std::ptr::null_mut(),
-                hinstance,
-                std::ptr::null_mut(),
-            )
-        };
-        if hwnd.is_null() {
-            tracing::warn!("tray watchdog: CreateWindowExW failed");
-            unsafe {
-                let _ = (win.unregister_class_w)(class_name_ptr, hinstance);
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Some(hwnd)) => Some(TrayWatchdog {
+                hwnd: hwnd as HWND,
+                thread: Some(thread),
+            }),
+            _ => {
+                tracing::warn!("tray watchdog: window initialization failed");
+                let _ = thread.join();
+                None
             }
-            drop(unsafe {
-                Box::from_raw(tx_ptr as *mut tokio::sync::mpsc::UnboundedSender<Message>)
-            });
-            WIN_SLOT.store(0, Ordering::SeqCst);
-            return None;
         }
-        unsafe {
-            (win.set_window_long_ptr_w)(hwnd, GWLP_USERDATA, tx_ptr);
-        }
-
-        let class_name_static: &'static [u16; 64] = &CLASS_NAME;
-        let hwnd_isize = hwnd as isize;
-        let hinstance_isize = hinstance as isize;
-        let thread = std::thread::Builder::new()
-            .name("remotrix-tray-watchdog".into())
-            .spawn(move || {
-                run_message_loop(
-                    hwnd_isize as HWND,
-                    class_name_static,
-                    hinstance_isize as HINSTANCE,
-                    tx_ptr,
-                );
-            })
-            .ok()?;
-
-        Some(TrayWatchdog {
-            hwnd,
-            thread: Some(thread),
-        })
     }
 
     pub fn stop(&mut self) {
@@ -279,24 +304,12 @@ impl TrayWatchdog {
 }
 
 fn run_message_loop(
+    win: &Win,
     hwnd: HWND,
     class_name: &'static [u16; 64],
     hinstance: HINSTANCE,
     tx_ptr: isize,
 ) {
-    let win = match unsafe { Win::load() } {
-        Ok(w) => w,
-        Err(_) => {
-            let _ = unsafe {
-                Box::from_raw(tx_ptr as *mut tokio::sync::mpsc::UnboundedSender<Message>)
-            };
-            return;
-        }
-    };
-
-    let taskbar = unsafe { (win.register_window_message_w)(TASKBAR_CREATED_NAME.as_ptr()) };
-    TASKBAR_CREATED_MSG.store(taskbar as usize, Ordering::SeqCst);
-
     let mut msg = Msg {
         hwnd: std::ptr::null_mut(),
         message: 0,
@@ -321,7 +334,7 @@ fn run_message_loop(
         let _ = (win.destroy_window)(hwnd);
         let _ = (win.unregister_class_w)(class_name.as_ptr(), hinstance);
     }
-    let _ = unsafe { Box::from_raw(tx_ptr as *mut tokio::sync::mpsc::UnboundedSender<Message>) };
     WIN_SLOT.store(0, Ordering::SeqCst);
     TASKBAR_CREATED_MSG.store(0, Ordering::SeqCst);
+    let _ = unsafe { Box::from_raw(tx_ptr as *mut MsgSender) };
 }

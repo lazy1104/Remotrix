@@ -71,6 +71,7 @@ impl TrayMenuId {
 struct TrayInner {
     handle: TrayHandle,
     dir: Arc<Mutex<PathBuf>>,
+    tooltip: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,24 +141,30 @@ impl TrayManager {
         if !structural_changed && !(tooltip_due && (s.active > 0 || s.hidden)) {
             return;
         }
-        let Some(inner) = &self.inner else {
+        let Some(inner) = &mut self.inner else {
             return;
         };
+        inner.tooltip = s.labels.tooltip.clone();
         if structural_changed {
             self.last = Some(structural);
             *inner.dir.lock().unwrap_or_else(|e| e.into_inner()) = s.download_dir.clone();
             if let Err(e) = inner.handle.set_menu(build_menu(s)) {
                 tracing::debug!(error = %e, "tray: set_menu failed");
             }
-            if let Err(e) = inner.handle.set_tooltip(s.labels.tooltip.clone()) {
+            if let Err(e) = inner.handle.set_tooltip(inner.tooltip.clone()) {
                 tracing::debug!(error = %e, "tray: set_tooltip failed");
             }
-        } else {
-            if let Err(e) = inner.handle.set_tooltip(s.labels.tooltip.clone()) {
-                tracing::debug!(error = %e, "tray: set_tooltip failed");
-            }
+        } else if let Err(e) = inner.handle.set_tooltip(inner.tooltip.clone()) {
+            tracing::debug!(error = %e, "tray: set_tooltip failed");
         }
         self.last_tooltip = Some(Instant::now());
+    }
+
+    pub fn is_alive(&self) -> bool {
+        let Some(inner) = &self.inner else {
+            return false;
+        };
+        inner.handle.set_tooltip(inner.tooltip.clone()).is_ok()
     }
 
     pub fn quit(&mut self) {
@@ -204,7 +211,11 @@ fn init_tray(tx: tokio::sync::mpsc::UnboundedSender<Message>) -> Option<TrayInne
             return None;
         }
     };
-    Some(TrayInner { handle, dir })
+    Some(TrayInner {
+        handle,
+        dir,
+        tooltip: "Remotrix".to_string(),
+    })
 }
 
 fn load_app_icon() -> Option<Icon> {

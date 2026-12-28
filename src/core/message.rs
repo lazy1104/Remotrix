@@ -157,8 +157,8 @@ pub enum TrayMsg {
     ToggleWindow,
     OpenAddDialog,
     OpenSettings,
-    #[allow(dead_code)]
     WatchdogReaddRequested,
+    WatchdogRetry(u8),
 }
 
 #[derive(Debug, Clone)]

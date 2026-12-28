@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 修复 Windows 资源管理器重启后系统托盘图标不再恢复的问题：托盘守护窗口从收不到 `TaskbarCreated` 广播的 message-only 窗口（`HWND_MESSAGE`）改为隐藏的顶层窗口，并移到守护线程自身创建与泵消息，确保 Explorer 重启后能收到广播并重建托盘；重建后还会做健康检查，失败时自动重试数次。
+
+### Fixed
+
 - 修复 aria2-next 全局选项下发被单个未知选项整体打断的问题：启动时读取并记录引擎版本与启用特性，按能力过滤不支持的选项；`changeGlobalOption` 遇到 `Unknown option` 时自动剔除该键重试并缓存，其余限速、代理等全局设置不会再丢失，部分失败会在界面提示。
 - 修复 aria2-next 待更新二进制校验通过但无法运行时替换掉可用版本的问题：应用待更新前先执行 `--version` 冒烟校验（5 秒超时），失败则保留当前版本并清理损坏的暂存文件；成功替换时保留旧二进制，新版本启动失败会自动回滚到上一可用版本。
 - 修复 aria2-next 3.x 下「仅获取 BT 元数据」模式会静默下载完整种子内容的问题：按引擎版本切换策略，旧版继续使用 `bt-metadata-only` / `bt-save-metadata`，3.x 改用 `pause-metadata` 让内容下载保持暂停；并补充对应单测。
