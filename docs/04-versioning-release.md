@@ -29,7 +29,7 @@ may include breaking changes until `1.0.0`).
   target. Drop the prerelease tag when cutting the final release (e.g., `0.2.0-beta.3` → `0.2.0`).
 - Prerelease tags are the **only** mechanism (besides the `beta_channel` setting) to opt a release out
   of GitHub's "Latest" badge and out of the default in-app auto-update channel
-  (`src/config.rs` → `UpdateSettings::beta_channel`, default `false`; consumed in `src/app.rs:2215`).
+  (`src/config/settings.rs` → `UpdateSettings::beta_channel`, default `false`; consumed in `src/app/update_check.rs`).
   `release.yml` auto-sets `prerelease: ${{ contains(github.ref_name, '-') }}` — no `-` means Latest.
 
 **Decision rules for the next version (apply in order)**
@@ -79,7 +79,7 @@ may include breaking changes until `1.0.0`).
 ## Packaging / CI
 - `packager.toml` configures **cargo-packager** (schema follows cargo-packager 0.11.x; `Packager.toml` is
   the default filename, we use `packager.toml` + `--config` explicitly).
-- `version` in `packager.toml` **must stay in sync** with `Cargo.toml` (currently `0.1.2`).
+- `version` in `packager.toml` **must stay in sync** with `Cargo.toml` (currently `0.6.0-beta.6`).
 - `deb.depends` is intentionally minimal (`libc6`, `libgcc-s1`): `ldd` shows iced 0.14 links only the C
   runtime — GTK/X11/Vulkan are loaded via `dlopen` at runtime, so they can't be enforced as deb deps.
   Vulkan is a runtime requirement (see README).

@@ -16,13 +16,13 @@ Rust code, commit, or release-note entry.
   `updaters/{app_updater,aria2_fetcher,download,updater}.rs`, `core/{i18n,logging,message,scheduler,task}.rs`,
   `storage/{db,ed2k_bootstrap,torrent_meta,trackers}.rs`).
 - **UI pattern**: Each page is a `fn` returning `iced::Element<'_, Message, Theme>`; no widget OOP wrappers
-- **Time pickers** (`Settings > Download > Speed Limits`): `iced_aw` clock component (`time_picker` feature) wrapped in `src/ui/components/time_picker.rs`; the wrapper re-seeds iced_aw state on the open transition via `tree.children[0].state` so reopening shows the committed value.
-- **Theme**: single accent color → iced `Theme::custom` palette generation (`src/ui/theme.rs`), with the background derived as an M3-style surface from the accent hue (`surface_from_seed`); colors read from `iced::Theme::extended_palette()`, no hardcoded palette constants.
+- **Time pickers** (`Settings > Download > Speed Limits`): rendered in `src/ui/settings/download.rs` / `src/ui/components/speed_popover.rs`; no separate `time_picker` wrapper exists.
+- **Theme**: single accent color → iced `Theme::custom` palette generation (`src/ui/color/theme/`), with the background derived as an M3-style surface from the accent hue (`surface_from_seed`); colors read from `iced::Theme::extended_palette()`, no hardcoded palette constants. Styling rules live under `src/ui/color/theme/style/`.
 - **Naming**: `snake_case` for fns/vars, `PascalCase` for types/enums, `SCREAMING_SNAKE` for constants
 - **Error handling**: Use `String` errors in engine layer, map to `EngineEvent::EngineStopped` for fatal
 - **No comments** in source code unless explaining a non-obvious design decision
 - **Imports**: Group as `std` → external crates → `crate::` (blank-line separated)
-- **Path resolution**: All on-disk paths must go through the resolver functions in `src/config.rs` (`aria2_bin_dir()`, `session_dir()`, `db_path()`, `log_dir()`, `config_file_path()`). Modules must not call `directories::*` directly — the resolvers honour user path overrides from `Settings::paths` and the migration step in `main()`.
+- **Path resolution**: All on-disk paths must go through the resolver functions in `src/config/paths.rs` (`aria2_bin_dir()`, `session_dir()`, `db_path()`, `log_dir()`, `config_file_path()`). Modules must not call `directories::*` directly — the resolvers honour user path overrides from `Settings::paths` and the migration step in `main()`.
 
 ## Animation tokens (do not introduce new `*_MS` constants)
 All transition timings live in `src/ui/animation.rs` as 7 named tokens aligned with the Microsoft
@@ -37,7 +37,7 @@ Pair-selection rules: (1) is the new motion the user's primary attention target?
 
 ## Commit Messages (bilingual, simple)
 - **Format**: `type(scope): 中文描述 (English summary)` — one concise line, both in the subject.
-- The subject is the changelog source (`release-changelog-builder-action` reads commit messages), so it must be self-explanatory in Chinese for end users, with a short English parenthetical for machine/GitHub readability.
+- The subject must be self-explanatory in Chinese for end users, with a short English parenthetical for machine/GitHub readability.
 - **Types** (Conventional Commits): `feat`, `fix`, `perf`, `refactor`, `style`, `docs`, `build`, `ci`, `chore`, `test`, `revert`.
 - **Scope**: the affected module, e.g. `ui`, `engine`, `notify`, `tray`, `update`, `settings`, `proxy`, `i18n`, `logging`, `packaging`.
 - Keep the subject under ~72 chars. Body only when needed to explain "why" in either language.

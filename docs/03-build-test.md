@@ -14,7 +14,7 @@ cargo packager --release --config packager.toml --formats deb,appimage   # local
 cargo test --test download_e2e -- --nocapture   # integration tests for the download pipeline
 # Refresh ED2K default bootstrap: re-download assets/ed2k-bootstrap/{server.met,nodes.dat}
 # (e.g. from https://upd.emule-security.org/) and rebuild — files go through
-# `include_bytes!` at compile time (src/ed2k_bootstrap.rs).
+# `include_bytes!` at compile time (src/storage/ed2k_bootstrap.rs).
 ```
 The `download_e2e` binary needs a real `aria2-next` binary on disk (set
 `ARIA2_BIN=/path/to/aria2-next` or have it on `$PATH`); without one, every

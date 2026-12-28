@@ -7,23 +7,23 @@ or the config-path resolvers.
 ---
 
 ## Auto-retrying error tasks across restarts
-aria2's `--input-file`/`--save-session` (`src/engine/` install.rs around lines 426-429) restore every
+aria2's `--input-file`/`--save-session` (`src/engine/sidecar.rs`) restore every
 saved entry on startup and rewrite it every 5 s. When a task transitions to `Error` *without* being
 paused, aria2's session write omits `pause=true`, so the next startup re-adds the same dead task →
 it errors again → written again. The per-session `max-tries` / `retry-wait` settings
-(`src/ui/settings_page.rs:995-1009`) do **not** cap cross-restart retries — each engine lifetime gets
+(`src/ui/settings/download.rs` max-tries / retry-wait fields) do **not** cap cross-restart retries — each engine lifetime gets
 its own 5-tries budget.
 
 To stop the loop, two complementary cleanups run on every spawn:
 
-1. `strip_error_tasks_from_session` (`src/engine/mod.rs`, called from `Sidecar::spawn` right after
+1. `strip_error_tasks_from_session` (`src/engine/session.rs`, called from `Sidecar::spawn` in `src/engine/sidecar.rs` right after
    the `session.txt` file is ensured to exist and *before* `--input-file` is passed to aria2) reads
    the DB's error-state GIDs via `crate::db::error_gids` (`src/storage/db.rs`) and rewrites
    `session.txt` to drop every download entry whose `gid=` is in that set — byte-preserving for the
    rest, so `pause=true`, the URI's trailing tab, blank-line separators and all other options are
    kept intact. After the rewrite aria2 never sees the dead task in the first place.
 
-2. `prune_error_tasks_in_aria2` (`src/engine/mod.rs`, called from `Sidecar::spawn` after the
+2. `prune_error_tasks_in_aria2` (`src/engine/sidecar.rs`, called from `Sidecar::spawn` after the
    WebSocket `Client` is connected and before `Ok(Sidecar { .. })` is returned) calls
    `aria2.tell_stopped(-1, 1000)` and runs `force_remove` + `remove_download_result` on every
    entry whose status is `error` — using aria2 itself as the source of truth for the cases the DB
@@ -49,13 +49,13 @@ The non-maximized outer frame swaps the static 1px hairline for a 2px `iced::wid
 bar whenever any of `engine_ui.update_check_in_flight`, `engine_ui.aria2_downloading`,
 `app_update_in_flight`, `restart.engine_restart_in_progress`, `settings_ui.syncing_trackers` (BT
 tracker sync), `settings_ui.syncing_bootstrap` (ED2K bootstrap sync), or an `aria2_status` stage
-other than `ready` is true (`is_background_busy` in `src/app.rs`; renderer in
+other than `ready` is true (`is_background_busy` in `src/app/mod.rs`; renderer in
 `src/ui/border_bar.rs`). A terminal engine failure (`aria2_fetch_error.is_some()`) **does not**
 drive the bar — the bar animates only while work is genuinely in progress; terminal degraded state
 surfaces via the sticky error toast and the optional system notification instead.
 
 The bar uses `theme::primary` and `theme::border_color` so it tracks theme changes for free. A
-60 fps `BorderAnimTick` subscription (`src/app.rs`) is mounted **only while busy** — once all signals
+60 fps `BorderAnimTick` subscription (`src/app/subscriptions.rs`) is mounted **only while busy** — once all signals
 clear it drops to `Subscription::none()`, so CPU returns to idle immediately. Maximized windows still
 draw no border at all. Phase is derived from `crate::ui::animation::cycle` with `PERIOD = 1500 ms`;
 the gradient itself is drawn at 2× window width and shifted left by `phase * width`, giving a
@@ -118,7 +118,7 @@ The `All` / `Downloading` toolbar's `StartAll` / `PauseAll` / `DeleteAll` / `Rem
 handlers in `src/update/task.rs` no longer call aria2's `*All` RPC variants (which are truly global
 and would nuke completed/failed tasks). They iterate `state.tasks` for `Active | Waiting | Paused`
 gids and send per-gid `EngineCmd::Pause / Resume / Remove { delete_files }`, then call
-`clear_specific_local` (`src/app.rs`) to remove only those gids from the local DB.
+`clear_specific_local` (`src/app/tasks.rs`) to remove only those gids from the local DB.
 
 The `Completed` / `Failed` filter tabs only render Refresh + Sort + Clear Records — `StartAll` /
 `PauseAll` / `DeleteAll` / `RemoveAllRecords` still short-circuit as a defence-in-depth against
@@ -156,7 +156,7 @@ Settings → Appearance → Font. Verify the binary shrank with
 change).
 
 ## Engine ready timing
-`EngineReady` is emitted by `src/engine/mod.rs::on_sidecar_ready` **after** the
+`EngineReady` is emitted by `src/engine/runtime.rs::on_sidecar_ready` **after** the
 boot-time `apply_global_options` completes (the `changeGlobalOption` spawned at
 sidecar start-up). Tests must wait for `EngineReady` before sending
 `ApplyAria2Options` or starting downloads that depend on global limits; applying
@@ -178,12 +178,6 @@ Gotcha: if the app data dir is placed on a `noexec` mount, the nested `aria2-nex
 can no longer be executed. Point `aria2_bin_dir` at an exec-capable location as an escape
 hatch.
 
-## `default_app_data_dir()` does NOT honour `XDG_DATA_HOME`
-`default_app_data_dir()` (`src/config/paths.rs`) does NOT honour `XDG_DATA_HOME` — only `data_home()`
-does. The integration test harness works around this by redirecting `$HOME`, but prod callers that
-set `XDG_DATA_HOME` while expecting ProjectDirs-style paths will silently land in the default
-location. Track as a real-config bug.
-
 ## `remotrix://` OS custom URL scheme
 
 The companion browser extension's popup "Open Application" button navigates to
@@ -193,7 +187,7 @@ that each platform registers at first launch:
 | Platform | Registration site | Effect |
 |---|---|---|
 | Linux   | `src/config/install.rs::install_desktop_file` rewrites `~/.local/share/applications/remotrix.desktop` with `MimeType=x-scheme-handler/<scheme>;` (one or more of `remotrix` / `magnet` / `ed2k`, depending on `Settings::url_schemes`) and `Exec="<exe>" %u`, then runs `xdg-mime default remotrix.desktop x-scheme-handler/<scheme>` for every enabled scheme. AppImage runtime ships its own entry, so the function no-ops there. All failures are `warn!`-logged and never block startup. | `xdg-open remotrix://open` (or `magnet:?xt=…`, `ed2k://…`) launches the binary with the URL as `argv[1]`. |
-| Windows | `src/config/install.rs::apply_url_scheme_registration` (called from `apply_settings` in `src/app.rs`) and the start-up `install_url_scheme` keep `HKCU\Software\Classes\<scheme>` in sync with `Settings::url_schemes`. For each enabled scheme it writes the URL-Protocol layout (`(Default) = URL:<Scheme>`, a **`URL Protocol` empty-string value**, `DefaultIcon\(Default) = "<exe>",1`, `shell\open\command\(Default) = "<exe>" "%1"`) via `RegCreateKeyExW` + `RegSetValueExW`. Disabled schemes whose root default value starts with `URL:` are removed via `RegDeleteKeyW` (leaf `DefaultIcon` first, then the `shell` subtree, then the root). Writes target HKCU so ordinary users do not need elevation; system-wide registration (HKLM) is left to installer-level flows. | `start remotrix://open` (or `magnet:`, `ed2k:`) launches the binary with the URL as `argv[1]`. |
+| Windows | `src/config/install.rs::apply_url_scheme_registration` (called from `apply_settings` in `src/app/actions.rs`) and the start-up `install_url_scheme` keep `HKCU\Software\Classes\<scheme>` in sync with `Settings::url_schemes`. For each enabled scheme it writes the URL-Protocol layout (`(Default) = URL:<Scheme>`, a **`URL Protocol` empty-string value**, `DefaultIcon\(Default) = "<exe>",1`, `shell\open\command\(Default) = "<exe>" "%1"`) via `RegCreateKeyExW` + `RegSetValueExW`. Disabled schemes whose root default value starts with `URL:` are removed via `RegDeleteKeyW` (leaf `DefaultIcon` first, then the `shell` subtree, then the root). Writes target HKCU so ordinary users do not need elevation; system-wide registration (HKLM) is left to installer-level flows. | `start remotrix://open` (or `magnet:`, `ed2k:`) launches the binary with the URL as `argv[1]`. |
 | macOS   | Bundle `Info.plist` must declare `CFBundleURLTypes` with `CFBundleURLSchemes = ["remotrix"]`. The repo currently ships **no macOS bundle** (release pipeline is deb/AppImage/NSIS only); the exact fragment is committed at `assets/macos-info.plist.fragment.xml` for future packaging integration. | When `.app` packaging lands, LaunchServices routes the URL via the `kAEGetURL` AppleEvent. |
 
 The desktop CLI parser in `src/main.rs` treats **any** first argument starting
@@ -307,7 +301,7 @@ overflows horizontally instead of wrapping. The underlying cosmic-text `Wrap::Wo
 
 Every `text_editor` in this repo therefore sets `.wrapping(Wrapping::WordOrGlyph)`:
 
-- `theme::editor_layout()` (`src/ui/color/theme.rs`) — shared helper used by `labeled_editor`
+- `theme::editor_layout()` (`src/ui/color/theme/mod.rs`) — shared helper used by `labeled_editor`
   (`src/ui/settings/mod.rs`), which covers the User-Agent and BT Tracker boxes.
 - The Add dialog URL box (`src/ui/add_dialog.rs`) — it does **not** go through `editor_layout()`
   because it uses its own `PADDING_EDITOR` / `FONT_BODY` metrics, so it sets the wrapping inline.

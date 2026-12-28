@@ -21,12 +21,12 @@ with AI assistance.
 
 ## Features
 
-- **Downloads & engine** — self-managing aria2-next sidecar (runtime fetch, sha256 verify, cache, self-heal, auto-update); HTTP/HTTPS/FTP, BitTorrent, and Magnet links; configurable split / max-connections per server; global & per-task download / upload caps persisted to disk; task metadata and progress in a local SQLite database.
+- **Downloads & engine** — self-managing aria2-next sidecar (runtime fetch, sha256 verify, cache, self-heal, auto-update); HTTP/HTTPS, BitTorrent, and Magnet links; configurable split / max-connections per server; global & per-task download / upload caps persisted to disk; task metadata and progress in a local SQLite database.
 - **Window & desktop integration** — `iced 0.14` pure-Rust rendering, frameless window with custom resize handles; system tray (X11 full support, Wayland minimize-only, Windows `TaskbarCreated` watchdog); cross-platform system notifications (`notify-rust`, plus `win_toast` on Windows); `app-single-instance` focuses the existing window.
 - **Theme & i18n** — accent-color swatches auto-derive the full light / dark palette including a M3-style surface background; optional HEX picker with HCT-based derivation; follow system dark / light mode and macOS 14+ / Windows 11 / GNOME accent color, with smooth transition animations; auto-detected `zh_CN` / `en_US`; default font follows the OS UI font (Linux `fc-match`, macOS NSFont, Windows SPI), with optional pinning.
 - **Task browsing** — multi-tab task details (Summary / Activity / Files / Advanced) with a BT piece-completion map and tri-state checkbox file tree for per-task selection; sort by added time / name / size / progress / status; filter by All / Downloading / Completed / Failed, with count badges in the category capsules.
-- **Clipboard & browser takeover** — auto-detect http/ftp/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) interoperates out of the box with the upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT, reused unmodified) to intercept browser downloads.
-- **Extended protocols** — ED2K (automatic `server.met` / `nodes.dat` bootstrap + built-in search), Metalink (`.metalink` / `.meta4`), BT tracker auto-sync (preset sources + custom URLs + periodic sync), BT metadata-only downloads.
+- **Clipboard & browser takeover** — auto-detect http/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) interoperates out of the box with the upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT, reused unmodified) to intercept browser downloads.
+- **Extended protocols** — ED2K (automatic `server.met` / `nodes.dat` bootstrap; search UI temporarily hidden after upstream contract changes), Metalink (`.metalink` / `.meta4` supported via aria2-next), BT tracker auto-sync (preset sources + custom URLs + periodic sync).
 - **Automation & system integration** — HTTP / SOCKS5 global + per-task proxy with Basic Auth; scheduled speed limits by time window + weekday; scheduled shutdown / shutdown-when-all-done; cross-platform system sleep inhibition while downloads are active; launch at login (Linux `.desktop` / Windows `Run`); Settings → Advanced → Paths to override aria2 / app cache / log dirs with automatic data migration on next launch.
 - **Updates** — a shared background downloader (throttling, retry, streaming sha256, Range resume) backs both aria2 and app updates; aria2 silent update + top-border progress bar; AppImage / deb / NSIS app self-update; silent-update scope selector (Off / Engine / App / App + Engine) — "App" silent only downloads, the action still requires the user to click the sticky toast's "Update" button; customizable RPC port with automatic fallback on conflict.
 
@@ -80,7 +80,18 @@ Remotrix uses a **dual event loop** design:
 src/
 ├── main.rs                      # entry, logging init, window settings
 ├── lib.rs                       # library entry (lib + bin)
-├── app.rs                       # Remotrix state, update(), view(), subscription()
+├── app/                         # Remotrix state, update(), view(), subscription()
+│   ├── mod.rs                   # state root, view/update entry, busy-state + cursor helpers
+│   ├── state.rs                 # Remotrix + UI state structs
+│   ├── init.rs                  # app boot, font/theme setup, initial task load
+│   ├── actions.rs               # settings apply / theme / geometry / sleep block helpers
+│   ├── tasks.rs                 # task add/remove/name/DB dirty flush helpers
+│   ├── lifecycle.rs             # close flow, restart timers, clipboard read task
+│   ├── context.rs               # text-field context mirrors/menu paste helpers
+│   ├── subscriptions.rs         # engine/wake/extension/tray/time subscriptions + progress coalescing
+│   ├── helpers.rs               # path picker, toasts, speed debounce, shutdown, notifications
+│   ├── update_check.rs          # update check orchestration, changelog fetch
+│   └── window_actions.rs        # tray/window actions, open/reveal helpers
 ├── config/
 │   ├── mod.rs
 │   ├── paths.rs                 # path resolvers (aria2_bin_dir/session_dir/db_path/log_dir/config_file_path)
@@ -95,13 +106,19 @@ src/
 │   ├── scheduler.rs             # speed-limit schedule window + weekday helpers
 │   └── task.rs                  # DownloadTask model, formatters, TaskDetails / TaskFile
 ├── engine/
-│   ├── mod.rs                   # EngineBridge: spawn tokio supervisor + aria2-next sidecar, mpsc channels
-│   ├── install.rs               # runtime wrapper around engine binary fetch / cache / verify
+│   ├── mod.rs                   # EngineCmd / EngineEvent definitions, channel handles, spawn_engine
+│   ├── runtime.rs               # supervisor, boot, 1 Hz poll loop, WebSocket notifications
+│   ├── sidecar.rs               # sidecar spawn, RPC port/args, error-task prune
+│   ├── session.rs               # session.txt parse/rewrite helpers
+│   ├── commands.rs              # EngineCmd dispatch, global options, speed limits
+│   ├── ops.rs                   # add/remove/select/option helpers
+│   ├── progress.rs              # status mapping, progress dedupe/emit
+│   ├── install.rs               # engine binary helpers
 │   └── ed2k.rs                  # ED2K protocol hooks
 ├── integration/
 │   ├── mod.rs
-│   ├── clipboard_watch.rs       # clipboard link detection (http/ftp/magnet/ed2k/bt)
-│   └── extension_api.rs         # browser extension API: Salvo HTTP server (/ping /stat /add /pause-all /resume-all)
+│   ├── clipboard_watch.rs       # clipboard link detection (http/magnet/ed2k/bt)
+│   └── extension_api.rs         # browser extension API: Salvo HTTP server (/ping /stat /add /pause-all /resume-all /wake)
 ├── platform/
 │   ├── mod.rs
 │   ├── autostart.rs             # launch at login (Linux .desktop / Windows Run)
@@ -126,8 +143,7 @@ src/
 │   ├── task.rs                  # update task state machine
 │   ├── window.rs                # update UI state machine
 │   └── settings/
-│       ├── mod.rs
-│       └── network.rs           # update proxy config
+│       └── mod.rs               # settings update result/dialog handling
 ├── updaters/
 │   ├── mod.rs
 │   ├── app_updater.rs           # app self-update (deb / AppImage / NSIS)
@@ -144,7 +160,10 @@ src/
     ├── font_autopick.rs         # locale-aware fontdb fallback
     ├── color/
     │   ├── mod.rs
-    │   ├── theme.rs             # accent-color → iced palette generation, ThemeMode
+    │   ├── theme/               # accent-color → iced palette generation, ThemeMode, styles
+    │   │   ├── mod.rs
+    │   │   ├── system.rs        # OS dark/accent + font query
+    │   │   └── style/           # container / button / input / ... styles
     │   └── hct.rs               # HCT perceptually-uniform color space
     ├── settings/
     │   ├── mod.rs
@@ -155,7 +174,6 @@ src/
     │   ├── network.rs           # proxy settings
     │   └── advanced.rs          # advanced settings (paths, browser takeover, logs)
     ├── icon.rs                  # iced_lucide icon font module (build-generated)
-    ├── icons.rs                 # icon glyph constants + layout widths
     ├── dims.rs                  # shared dimension constants
     ├── title_bar.rs             # custom frameless title bar + window controls
     ├── resize_frame.rs          # custom resize handles for the frameless window
@@ -267,6 +285,7 @@ Remotrix exposes a local HTTP server (default port `29110`, loopback only) that 
 - `GET /stat` — global stats (`downloadSpeed` / `numActive`, etc., mirroring aria2 `getGlobalStat` as strings)
 - `POST /add` — add a download (referer / cookie / UA / request headers submitted with the task)
 - `POST /pause-all` / `POST /resume-all` — global pause / resume
+- `GET /wake` — bring the running main window to the front (requires auth)
 
 **Usage:**
 
@@ -274,7 +293,7 @@ Remotrix exposes a local HTTP server (default port `29110`, loopback only) that 
 2. In Remotrix Settings → "Advanced" → "Browser Takeover", enable it and copy the port and secret.
 3. In the extension options page, point it at `http://127.0.0.1:<port>` and enter the secret; `checkConnection` should pass.
 
-By default `/add` **silently auto-submits** the task and fires a system notification; you can switch to a confirmation dialog in Settings instead. **The secret is always required**: if none is set, one is auto-generated and persisted at startup; all endpoints (`/ping`, `/stat`, `/add`, `/pause-all`, `/resume-all`) require `Authorization: Bearer <secret>`. Only global pause / resume is exposed; manage individual tasks back in the Remotrix main window.
+By default `/add` **silently auto-submits** the task and fires a system notification; you can switch to a confirmation dialog in Settings instead. **The secret is always required**: if none is set, one is auto-generated and persisted at startup; all endpoints (`/ping`, `/stat`, `/add`, `/pause-all`, `/resume-all`, `/wake`) require `Authorization: Bearer <secret>`. Only global pause / resume is exposed; manage individual tasks back in the Remotrix main window.
 
 After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **hot-restarts** the extension service immediately (no app restart needed) and shows a toast ("Restarting… / restarted / restart failed"); toggling the enable switch off stops the service and shows a "stopped" toast. This only happens on Apply — editing the toggles or inputs alone does not restart.
 
@@ -299,9 +318,9 @@ After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **h
 | Notifications | `notify-rust 4.17` (tokio) | Cross-platform native notifications; Windows additionally uses `win_toast` (AUMID + Locate / Reveal) |
 | Single instance | `app-single-instance 0.1` | Single-instance run, focuses existing window |
 | HTTP client | `reqwest 0.13` (rustls, json, socks) | GitHub Releases fetch / updater / proxy |
-| HTTP server | `salvo 0.95` (cors + http1 + server-handle) | Browser extension loopback API with hot-restart |
+| HTTP server | `salvo 1.0` (cors + http1 + server-handle) | Browser extension loopback API with hot-restart |
 | Hashing | `sha2 0.11` | aria2-next / app-update binary checksum verification |
-| Icons | `iced_lucide 0.1`, `iced_aw 0.14` | Icon font + time picker |
+| Icons | `iced_lucide 0.1`, `iced_aw 0.14` | Icon font |
 | Animations | `iced_anim =0.3.1` | 7 unified duration tokens |
 | Image | `image 0.25` (png) | App icon loading |
 | Logging | `tracing` + `tracing-appender 0.2` + `tracing-subscriber 0.3` | Rolling file logs + env-filter |
@@ -316,7 +335,7 @@ After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **h
 **Done**
 
 - **Architecture & UI** — dual-loop engine bridge + aria2-next sidecar supervisor; basic UI (sidebar, category bar, task list, add dialog, settings); frameless window + custom title bar + resize handles; single-instance run; unified animation system (7 `ANIM_*` tokens covering cards / dialogs / progress bars / speed HUD / category capsules / toasts / overlays).
-- **Engine & protocols** — aria2-next runtime fetch + sha256 verify + self-heal + auto-update; task metadata and progress persisted to SQLite; ED2K (automatic `server.met` / `nodes.dat` bootstrap + built-in search), Metalink, BT tracker auto-sync, BT metadata-only; HTTP / SOCKS5 global + per-task proxy with Basic Auth.
+- **Engine & protocols** — aria2-next runtime fetch + sha256 verify + self-heal + auto-update; task metadata and progress persisted to SQLite; ED2K (automatic `server.met` / `nodes.dat` bootstrap), Metalink, BT tracker auto-sync; HTTP / SOCKS5 global + per-task proxy with Basic Auth.
 - **Desktop integration** — system tray (X11 full, Wayland minimize-only, Windows with `TaskbarCreated` watchdog); cross-platform system notifications (Windows additionally uses `win_toast`); clipboard link auto-detection; app-wide file drop with overlay hint.
 - **Theme & localization** — i18n (zh / en); accent-color theme with system appearance / accent-color follow + smooth transition animations; custom accent color with HCT derivation; default font follows the OS (Linux `fc-match` / macOS NSFont / Windows SPI, with fontdb fallback).
 - **Automation & system** — scheduled speed limits by time window + weekday; scheduled / all-tasks-complete shutdown; cross-platform system sleep inhibition while downloads are active; launch at login; Settings → Advanced → Paths to override aria2 / app cache / log dirs with automatic data migration on next launch.
@@ -327,7 +346,7 @@ After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **h
 **Planned**
 
 - [ ] Download hardening & full testing — HTTP/HTTPS and BT work today, but haven't covered enough scenarios (resume, integrity check, speed limits, retry on failure, etc.); needs a full regression pass
-- [ ] System-level unit tests — fill in unit / integration tests for modules not yet covered, such as `db.rs`, `app.rs`, the dialog views, `tray.rs`, and the Salvo handlers in `extension_api.rs`
+- [ ] System-level unit tests — fill in unit / integration tests for modules not yet covered, such as `storage/db.rs`, `src/app/`, the dialog views, `platform/tray.rs`, and the Salvo handlers in `integration/extension_api.rs`
 - [ ] File associations — set the default program for opening file types (e.g. `.torrent`)
 - [ ] `motrixnext://` deep-link protocol — wake the app when not running / website download buttons (the core HTTP interception does not depend on it)
 - [ ] Wayland tray compatibility polish — under Wayland the window can only be minimized and not fully hidden to the tray; currently wakes via system notification; improve window-hiding / tray / notification behavior

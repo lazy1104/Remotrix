@@ -22,6 +22,10 @@ to break.
 | `docs/06-ed2k.md` | ED2K bootstrap cache, server/node list sync, search wiring |
 | `docs/07-behavior-gotchas.md` | engine spawn pruning, top-border progress, clipboard Smart filter, toolbar filter scoping, CJK font, `XDG_DATA_HOME` quirk |
 | `docs/08-testing.md` | writing/editing tests: e2e `ARIA2_BIN` + `#[serial]`, `tests/common/` fixtures, pending-update fixture rule |
+| `docs/09-engine-gosh-dl.md` | plan/evaluation for replacing the `aria2-next` sidecar with the embedded `gosh-dl` Rust engine |
+| `docs/goal.md` | the product vision, design principles, target capability set, non-goals |
+| `docs/done.md` | what is implemented as of the current baseline, and its verification status |
+| `docs/todo.md` | prioritized remaining work, aria2-next 3.x compatibility findings, engine dependency decision |
 
 Detailed risk bullets from the old AGENTS.md live in their respective `docs/` file — most
 belong with the feature they constrain (update → 05, ED2K → 06, top-border / clipboard / font /

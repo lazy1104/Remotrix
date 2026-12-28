@@ -15,12 +15,12 @@ Remotrix 最初是一个学习项目。我喜欢 Motrix / Motrix-next 的设计�
 
 ## 功能特性
 
-- **下载与引擎** —— aria2-next 自管理侧车（运行时获取、sha256 校验、缓存、自愈、自动更新）；HTTP/HTTPS/FTP、BitTorrent、磁力链接，可配置每服务器分段与连接数，全局与任务级下载 / 上传限速持久化，任务元数据与进度存本地 SQLite。
+- **下载与引擎** —— aria2-next 自管理侧车（运行时获取、sha256 校验、缓存、自愈、自动更新）；HTTP/HTTPS、BitTorrent、磁力链接，可配置每服务器分段与连接数，全局与任务级下载 / 上传限速持久化，任务元数据与进度存本地 SQLite。
 - **窗口与桌面集成** —— `iced 0.14` 纯 Rust 渲染、自定义无边框窗口与缩放；系统托盘（X11 完整支持，Wayland 仅最小化，Windows 附带 `TaskbarCreated` 看门狗）；跨平台系统通知（Windows 额外走 `win_toast`）；`app-single-instance` 单实例聚焦。
 - **主题与国际化** —— 强调色色板自动派生完整浅 / 深色调色板（含 M3 风格表面背景），可选 HEX 取色 + HCT 派生；跟随系统深色 / 浅色以及 macOS 14+ / Windows 11 / GNOME 强调色，主题切换走平滑过渡；`zh_CN` / `en_US` 自动检测；默认字体跟随系统 UI 字体（Linux `fc-match`、macOS NSFont、Windows SPI），用户可锁定具体字体。
 - **任务浏览** —— 任务详情多标签页（摘要 / 活动 / 文件 / Advanced），BT 分片完成度图与三态复选框文件树单任务选择；按添加时间 / 名称 / 大小 / 进度 / 状态排序，按全部 / 下载中 / 已完成 / 失败筛选，分类胶囊带计数徽标。
-- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/ftp/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）兼容上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT，零改动复用）一键接管浏览器下载。
-- **扩展协议** —— ED2K（server.met / nodes.dat 自动 bootstrap + 内置搜索）、Metalink（`.metalink` / `.meta4`）、BT tracker 自动同步（预设源 + 自定义 URL + 定时同步）、BT metadata-only 下载。
+- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）兼容上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT，零改动复用）一键接管浏览器下载。
+- **扩展协议** —— ED2K（server.met / nodes.dat 自动 bootstrap；搜索界面因上游接口变化暂时隐藏）、Metalink（`.metalink` / `.meta4` 由 aria2-next 支持）、BT tracker 自动同步（预设源 + 自定义 URL + 定时同步）。
 - **自动化与系统集成** —— HTTP / SOCKS5 全局 + 单任务代理（Basic Auth）；限速时段调度（时间窗 + 星期）；定时关机 / 全部完成关机；下载时跨平台阻止系统休眠；登录自启动（Linux `.desktop` / Windows `Run`）；设置 → 高级 → 路径可分别覆盖 aria2 / 应用缓存 / 日志目录，切换后下次启动自动迁移数据。
 - **更新与升级** —— aria2 与应用统一共享后台下载器（节流、重试、流式 sha256、Range 断点续传）；aria2 静默更新 + 顶边进度条；应用自更新 AppImage / deb / NSIS；「静默更新范围」四档（关闭 / 引擎 / 应用 / 应用 + 引擎），应用静默仅下载，动作由用户点击粘性 toast 上的「更新」按钮触发；RPC 端口可配置，端口冲突自动回退空闲端口。
 
@@ -66,7 +66,18 @@ Remotrix 采用**双事件循环**设计：
 src/
 ├── main.rs                      # 入口、日志初始化、窗口设置
 ├── lib.rs                       # 库入口（lib + bin）
-├── app.rs                       # Remotrix 状态、update()、view()、subscription()
+├── app/                         # Remotrix 状态、update()、view()、subscription()
+│   ├── mod.rs                   # 状态根、view/update 入口、忙碌状态与光标辅助
+│   ├── state.rs                 # Remotrix 与各 UI 状态结构
+│   ├── init.rs                  # 启动、字体/主题、初始任务加载
+│   ├── actions.rs               # 设置应用、主题、几何同步、休眠阻止
+│   ├── tasks.rs                 # 任务增删、改名、数据库脏数据刷新
+│   ├── lifecycle.rs             # 关闭流程、重启计时器、剪贴板读取
+│   ├── context.rs               # 文本输入上下文镜像与粘贴辅助
+│   ├── subscriptions.rs         # 引擎/唤醒/扩展/托盘/定时订阅与进度合并
+│   ├── helpers.rs               # 路径选择、toast、限速防抖、关机、通知
+│   ├── update_check.rs          # 更新检查编排、变更日志获取
+│   └── window_actions.rs        # 托盘/窗口动作、打开与定位辅助
 ├── config/
 │   ├── mod.rs
 │   ├── paths.rs                 # 路径解析器（aria2_bin_dir/session_dir/db_path/log_dir/config_file_path）
@@ -81,13 +92,19 @@ src/
 │   ├── scheduler.rs             # 限速时间段 + 星期辅助
 │   └── task.rs                  # DownloadTask 模型、格式化器、TaskDetails / TaskFile
 ├── engine/
-│   ├── mod.rs                   # EngineBridge：派生 tokio 监管者 + aria2-next 侧车、mpsc 通道
+│   ├── mod.rs                   # EngineCmd / EngineEvent 定义、通道句柄、spawn_engine
+│   ├── runtime.rs               # 监管者、启动、1Hz 轮询、WebSocket 通知
+│   ├── sidecar.rs               # 侧车派生、RPC 端口/参数、错误任务清理
+│   ├── session.rs               # session.txt 解析/重写
+│   ├── commands.rs              # 命令分发、全局选项、限速
+│   ├── ops.rs                   # 任务添加/删除/选文件与选项辅助
+│   ├── progress.rs              # 状态映射、进度事件去重与发送
 │   ├── install.rs               # 引擎二进制获取/缓存/校验的运行时封装
 │   └── ed2k.rs                  # ED2K 协议钩子
 ├── integration/
 │   ├── mod.rs
-│   ├── clipboard_watch.rs       # 剪贴板链接检测（http/ftp/magnet/ed2k/bt）
-│   └── extension_api.rs         # 浏览器扩展 API：Salvo HTTP 服务（/ping /stat /add /pause-all /resume-all）
+│   ├── clipboard_watch.rs       # 剪贴板链接检测（http/magnet/ed2k/bt）
+│   └── extension_api.rs         # 浏览器扩展 API：Salvo HTTP 服务（/ping /stat /add /pause-all /resume-all /wake）
 ├── platform/
 │   ├── mod.rs
 │   ├── autostart.rs             # 开机自启动（Linux .desktop / Windows Run）
@@ -112,8 +129,7 @@ src/
 │   ├── task.rs                  # 更新任务状态机
 │   ├── window.rs                # 更新 UI 状态机
 │   └── settings/
-│       ├── mod.rs
-│       └── network.rs           # 更新代理配置
+│       └── mod.rs               # 设置页更新结果/对话框处理
 ├── updaters/
 │   ├── mod.rs
 │   ├── app_updater.rs           # 应用自更新（deb / AppImage / NSIS）
@@ -130,7 +146,10 @@ src/
     ├── font_autopick.rs         # locale-aware fontdb 枚举回退
     ├── color/
     │   ├── mod.rs
-    │   ├── theme.rs             # 强调色 → iced 调色板生成、ThemeMode
+    │   ├── theme/               # 强调色 → iced 调色板生成、ThemeMode、组件样式
+    │   │   ├── mod.rs
+    │   │   ├── system.rs        # 系统深浅色 / 强调色 / 字体查询
+    │   │   └── style/           # container / button / input / ... 样式
     │   └── hct.rs               # HCT 感知色彩空间派生
     ├── settings/
     │   ├── mod.rs
@@ -141,7 +160,6 @@ src/
     │   ├── network.rs           # 代理设置
     │   └── advanced.rs          # 高级设置（含路径、浏览器接管、日志）
     ├── icon.rs                  # iced_lucide 图标字体模块（构建期生成）
-    ├── icons.rs                 # 图标字形常量 + 布局宽度
     ├── dims.rs                  # 共享尺寸常量
     ├── title_bar.rs             # 自定义无边框标题栏 + 窗口控制
     ├── resize_frame.rs          # 无边框窗口的自定义缩放手柄
@@ -231,6 +249,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 - `GET /stat` —— 全局统计（`downloadSpeed` / `numActive` 等，字符串形式镜像 aria2 `getGlobalStat`）
 - `POST /add` —— 添加下载（referer / cookie / UA / 请求头随任务提交）
 - `POST /pause-all` / `POST /resume-all` —— 全局暂停 / 恢复
+- `GET /wake` —— 唤醒运行中的主窗口（需鉴权）
 
 **使用方式**：
 
@@ -238,7 +257,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 2. 在 Remotrix 设置 →「高级」→「浏览器接管」中启用并复制端口与密钥。
 3. 在扩展选项页把地址填为 `http://127.0.0.1:<端口>` 并填入密钥，`checkConnection` 通过即可。
 
-默认情况下 `/add` 会**静默自动提交**任务并弹出系统通知；可在设置中改为弹「添加」对话框二次确认。**密钥始终必需**：若设置里没有密钥，会在启动时自动生成并持久化；所有接口（`/ping /stat /add /pause-all /resume-all`）均要求 `Authorization: Bearer <密钥>`。默认只提供全局暂停 / 恢复，单任务管理请回到 Remotrix 主窗口完成。
+默认情况下 `/add` 会**静默自动提交**任务并弹出系统通知；可在设置中改为弹「添加」对话框二次确认。**密钥始终必需**：若设置里没有密钥，会在启动时自动生成并持久化；所有接口（`/ping /stat /add /pause-all /resume-all /wake`）均要求 `Authorization: Bearer <密钥>`。默认只提供全局暂停 / 恢复，单任务管理请回到 Remotrix 主窗口完成。
 
 修改「启用 / 端口 / 密钥 / 自动提交」后点击「**应用**」会**立即热重启**扩展服务（无需重启应用），并以 toast 提示「正在重启… / 已重启 / 重启失败」；若关闭启用开关则会停止服务并提示「已停止」。仅在点击「应用」时生效，修改开关或输入本身不会触发重启。
 
@@ -263,9 +282,9 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 | 通知 | `notify-rust 4.17`（tokio） | 跨平台原生通知；Windows 额外走 `win_toast`（AUMID + Locate / Reveal） |
 | 单实例 | `app-single-instance 0.1` | 单实例运行并聚焦已有窗口 |
 | HTTP 客户端 | `reqwest 0.13`（rustls、json、socks） | GitHub Releases 获取 / 更新器 / 代理 |
-| HTTP 服务 | `salvo 0.95`（cors + http1 + server-handle） | 浏览器扩展本地回环 API，支持热重启 |
+| HTTP 服务 | `salvo 1.0`（cors + http1 + server-handle） | 浏览器扩展本地回环 API，支持热重启 |
 | 哈希 | `sha2 0.11` | aria2-next / 应用更新二进制校验和验证 |
-| 图标 | `iced_lucide 0.1`、`iced_aw 0.14` | 图标字体 + 时间选择器 |
+| 图标 | `iced_lucide 0.1`、`iced_aw 0.14` | 图标字体 |
 | 动画 | `iced_anim =0.3.1` | 7 个统一时长 token 的过渡动画 |
 | 图像 | `image 0.25`（png） | 应用图标加载 |
 | 日志 | `tracing` + `tracing-appender 0.2` + `tracing-subscriber 0.3` | 滚动文件日志 + env-filter |
@@ -280,7 +299,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 **已完成**
 
 - **架构与 UI** —— 双循环引擎桥 + aria2-next 侧车监管者；侧边栏 / 分类栏 / 任务列表 / 添加对话框 / 设置等基础 UI；无边框窗口 + 自定义标题栏 + 缩放；单实例运行；统一动画系统（7 个 `ANIM_*` token，覆盖卡片 / 对话框 / 进度条 / 速度 HUD / 分类胶囊 / Toast / 弹出遮罩）。
-- **引擎与协议** —— aria2-next 运行时获取 + sha256 校验 + 自愈 + 自动更新；任务元数据与进度持久化到 SQLite；ED2K（server.met / nodes.dat 自动 bootstrap + 内置搜索）、Metalink、BT tracker 自动同步、BT metadata-only；HTTP / SOCKS5 全局 + 单任务代理（Basic Auth）。
+- **引擎与协议** —— aria2-next 运行时获取 + sha256 校验 + 自愈 + 自动更新；任务元数据与进度持久化到 SQLite；ED2K（server.met / nodes.dat 自动 bootstrap）、Metalink、BT tracker 自动同步；HTTP / SOCKS5 全局 + 单任务代理（Basic Auth）。
 - **桌面集成** —— 系统托盘（X11 完整，Wayland 仅最小化，Windows 含 `TaskbarCreated` 看门狗）；跨平台系统通知（Windows 额外走 `win_toast`）；剪贴板链接自动检测；应用文件拖放（含 overlay 提示）。
 - **主题与本地化** —— i18n（zh / en）；强调色主题 + 跟随系统外观 + 跟随系统强调色 + 主题过渡动画；自定义强调色 + HCT 派生；默认字体跟随系统（Linux `fc-match` / macOS NSFont / Windows SPI，失败回退 fontdb）。
 - **自动化与系统** —— 限速时段调度（时间窗 + 星期）；定时关机 / 全部完成关机；下载时跨平台阻止系统休眠；登录自启动；设置 → 高级 → 路径自定义覆盖并下次启动自动迁移数据。
@@ -291,7 +310,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 **待办**
 
 - [ ] 下载功能完善与全面测试 —— HTTP/HTTPS 与 BT 目前可用，但尚未覆盖足够多的场景（断点续传、完整性校验、限速、失败重试等），需要完整回归测试
-- [ ] 系统级单元测试 —— 补齐 `db.rs` / `app.rs` / 各 dialog 视图 / `tray.rs` / `extension_api.rs` Salvo 处理器等尚未覆盖模块的单元与集成测试
+- [ ] 系统级单元测试 —— 补齐 `storage/db.rs` / `src/app/` / 各 dialog 视图 / `platform/tray.rs` / `integration/extension_api.rs` Salvo 处理器等尚未覆盖模块的单元与集成测试
 - [ ] 文件关联 —— 设置各类文件（如 `.torrent`）的默认打开程序
 - [ ] `motrixnext://` 深链协议 —— 应用未启动时被扩展唤醒 / 网站下载按钮（当前核心 HTTP 拦截不依赖它）
 - [ ] Wayland 托盘兼容性完善 —— 目前在 Wayland 下窗口只能最小化无法完全隐藏到托盘；目前通过系统通知唤醒，待完善窗口隐藏 / 托盘 / 通知兼容性
