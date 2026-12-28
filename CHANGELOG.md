@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0-beta.8] - 2026-12-28
+
 ### Added
 
 - 新增 aria2-next 上游契约测试（`tests/aria2_contract.rs`）：用本机模拟 WebSocket JSON-RPC 服务喂入 3.x 代表性 `tellStatus`/`tellActive` 响应（含 BT `announceList`）以捕获严格反序列化漂移，并校验 `Settings::to_aria2_task_options()` 的全部选项键与维护的允许列表一致。
