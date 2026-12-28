@@ -838,6 +838,51 @@ async fn emit_added(
     });
 }
 
+#[derive(PartialEq, Eq)]
+struct ProgressSignature {
+    name: String,
+    downloaded: u64,
+    total: u64,
+    speed: u64,
+    upload_speed: u64,
+    status: &'static str,
+    connections: u64,
+    info_hash: Option<String>,
+    is_seeding: bool,
+    error_code: Option<String>,
+    error_message: Option<String>,
+}
+
+impl ProgressSignature {
+    fn from_status(s: &aria2_ws::response::Status) -> Self {
+        Self {
+            name: name_from_status(s),
+            downloaded: s.completed_length,
+            total: s.total_length,
+            speed: s.download_speed,
+            upload_speed: s.upload_speed,
+            status: status_to_string(&s.status),
+            connections: s.connections,
+            info_hash: s.info_hash.clone(),
+            is_seeding: s.seeder.unwrap_or(false),
+            error_code: s.error_code.clone(),
+            error_message: s.error_message.clone(),
+        }
+    }
+}
+
+fn should_emit_progress(
+    last: &mut HashMap<String, ProgressSignature>,
+    gid: &str,
+    signature: ProgressSignature,
+) -> bool {
+    if last.get(gid) == Some(&signature) {
+        return false;
+    }
+    last.insert(gid.to_string(), signature);
+    true
+}
+
 async fn emit_progress(event_tx: &EventTx, s: &aria2_ws::response::Status) {
     let _ = event_tx.send(EngineEvent::Progress {
         gid: s.gid.clone(),
@@ -1970,6 +2015,7 @@ async fn poll_loop(poll_client: Client, poll_event_tx: EventTx) {
     let mut terminal: HashSet<String> = HashSet::new();
     let mut orphan_grace: HashMap<String, u32> = HashMap::new();
     let mut last_logged_pct: HashMap<String, u32> = HashMap::new();
+    let mut last_progress: HashMap<String, ProgressSignature> = HashMap::new();
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -1984,8 +2030,15 @@ async fn poll_loop(poll_client: Client, poll_event_tx: EventTx) {
                         continue;
                     }
                 };
+                let active_gids: HashSet<&str> =
+                    active.iter().map(|s| s.gid.as_str()).collect();
+                last_progress.retain(|gid, _| active_gids.contains(gid.as_str()));
                 for s in &active {
                     stopped_seen.remove(&s.gid);
+                    let signature = ProgressSignature::from_status(s);
+                    if !should_emit_progress(&mut last_progress, &s.gid, signature) {
+                        continue;
+                    }
                     let total = s.total_length;
                     let pct = if total > 0 {
                         ((s.completed_length as u128 * 100) / total as u128) as u32
@@ -2448,6 +2501,31 @@ async fn run_supervisor(mut cmd_rx: CmdRx, event_tx: EventTx) {
 mod tests {
     use super::*;
     use aria2_ws::response::TaskStatus as Aria2TaskStatus;
+
+    fn signature(downloaded: u64) -> ProgressSignature {
+        ProgressSignature {
+            name: "file.bin".to_string(),
+            downloaded,
+            total: 100,
+            speed: 0,
+            upload_speed: 0,
+            status: "active",
+            connections: 0,
+            info_hash: None,
+            is_seeding: false,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    #[test]
+    fn progress_dedupe_skips_unchanged_and_emits_changed() {
+        let mut last = HashMap::new();
+        assert!(should_emit_progress(&mut last, "g1", signature(10)));
+        assert!(!should_emit_progress(&mut last, "g1", signature(10)));
+        assert!(should_emit_progress(&mut last, "g1", signature(11)));
+        assert!(should_emit_progress(&mut last, "g2", signature(10)));
+    }
 
     #[test]
     fn status_to_string_all_variants() {

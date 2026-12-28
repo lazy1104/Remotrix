@@ -1,12 +1,15 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::Connection;
 
 use crate::task::{DownloadTask, TaskStatus};
 
+type FlushSnapshot = (u64, u64, u64, u64, u64, String);
+
 pub struct Db {
     conn: std::sync::Mutex<Connection>,
+    last_flushed: std::sync::Mutex<HashMap<String, FlushSnapshot>>,
 }
 
 impl Db {
@@ -109,11 +112,12 @@ impl Db {
         }
         Ok(Db {
             conn: std::sync::Mutex::new(conn),
+            last_flushed: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
     pub fn load_all(&self) -> Vec<DownloadTask> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = match conn.prepare(
             "SELECT gid, name, url, dir, downloaded, total, speed, upload_speed, connections, status, added_at, info_hash, metadata_only,
                    user_agent, http_user, http_passwd, referer, cookie, proxy_server, proxy_username, proxy_password, out
@@ -203,7 +207,7 @@ impl Db {
         info_hash: &str,
         advanced: Option<&crate::task::TaskAdvancedOptions>,
     ) {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let (
             out,
             user_agent,
@@ -245,29 +249,66 @@ impl Db {
         ) {
             tracing::error!(?gid, error = %e, "db upsert_meta failed");
         }
+        self.last_flushed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(gid);
     }
 
     pub fn flush(&self, dirty: &[(String, u64, u64, u64, u64, u64, String)]) {
-        let conn = self.conn.lock().expect("db lock");
+        if dirty.is_empty() {
+            return;
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = self.last_flushed.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute_batch("BEGIN") {
             tracing::error!(error = %e, "db flush begin failed");
             return;
         }
+        let mut stmt = match conn.prepare_cached(
+            "UPDATE tasks SET downloaded=?1, total=?2, speed=?3, upload_speed=?4, connections=?5, status=?6 WHERE gid=?7",
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "db flush prepare failed");
+                let _ = conn.execute_batch("ROLLBACK");
+                return;
+            }
+        };
         for (gid, downloaded, total, speed, upload_speed, connections, status) in dirty {
-            if let Err(e) = conn.execute(
-                "UPDATE tasks SET downloaded=?1, total=?2, speed=?3, upload_speed=?4, connections=?5, status=?6 WHERE gid=?7",
-                rusqlite::params![downloaded, total, speed, upload_speed, connections, status, gid],
-            ) {
+            let snapshot = (
+                *downloaded,
+                *total,
+                *speed,
+                *upload_speed,
+                *connections,
+                status.clone(),
+            );
+            if last.get(gid) == Some(&snapshot) {
+                continue;
+            }
+            if let Err(e) = stmt.execute(rusqlite::params![
+                downloaded,
+                total,
+                speed,
+                upload_speed,
+                connections,
+                status,
+                gid
+            ]) {
                 tracing::error!(?gid, error = %e, "db flush update failed");
+            } else {
+                last.insert(gid.clone(), snapshot);
             }
         }
+        drop(stmt);
         if let Err(e) = conn.execute_batch("COMMIT") {
             tracing::error!(error = %e, "db flush commit failed");
         }
     }
 
     pub fn update_name(&self, gid: &str, name: &str, metadata_only: bool) {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute(
             "UPDATE tasks SET name=?1, metadata_only=?2 WHERE gid=?3",
             rusqlite::params![name, metadata_only, gid],
@@ -280,7 +321,7 @@ impl Db {
     /// re-download keeps using the same base name instead of drifting to
     /// `foo.zip.1.1`.
     pub fn update_out(&self, gid: &str, out: &str) {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute(
             "UPDATE tasks SET out=?1 WHERE gid=?2",
             rusqlite::params![out, gid],
@@ -290,25 +331,56 @@ impl Db {
     }
 
     pub fn delete(&self, gid: &str) {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute("DELETE FROM tasks WHERE gid=?1", rusqlite::params![gid]) {
             tracing::error!(?gid, error = %e, "db delete failed");
         }
+        self.last_flushed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(gid);
     }
 
     pub fn delete_all(&self) {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = conn.execute_batch("DELETE FROM tasks") {
             tracing::error!(error = %e, "db delete_all failed");
         }
+        self.last_flushed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     pub fn clear_completed(&self, gids: &[String]) {
-        let conn = self.conn.lock().expect("db lock");
+        if gids.is_empty() {
+            return;
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(e) = conn.execute_batch("BEGIN") {
+            tracing::error!(error = %e, "db clear_completed begin failed");
+            return;
+        }
+        let mut stmt = match conn.prepare_cached("DELETE FROM tasks WHERE gid=?1") {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "db clear_completed prepare failed");
+                let _ = conn.execute_batch("ROLLBACK");
+                return;
+            }
+        };
         for gid in gids {
-            if let Err(e) = conn.execute("DELETE FROM tasks WHERE gid=?1", rusqlite::params![gid]) {
+            if let Err(e) = stmt.execute(rusqlite::params![gid]) {
                 tracing::error!(?gid, error = %e, "db clear_completed failed");
             }
+        }
+        drop(stmt);
+        if let Err(e) = conn.execute_batch("COMMIT") {
+            tracing::error!(error = %e, "db clear_completed commit failed");
+        }
+        let mut last = self.last_flushed.lock().unwrap_or_else(|e| e.into_inner());
+        for gid in gids {
+            last.remove(gid);
         }
     }
 }
@@ -558,5 +630,50 @@ mod tests {
         let loaded = db.load_all();
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].advanced.is_none());
+    }
+
+    #[test]
+    fn flush_skips_unchanged_rows_and_clear_completed_batches() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tasks.db");
+        let db = Db::open(&path).expect("open db");
+        db.upsert_meta(
+            "g1",
+            "a.bin",
+            "https://example.com/a",
+            "/tmp",
+            "active",
+            1,
+            "",
+            None,
+        );
+        db.upsert_meta(
+            "g2",
+            "b.bin",
+            "https://example.com/b",
+            "/tmp",
+            "complete",
+            2,
+            "",
+            None,
+        );
+        db.flush(&[("g1".to_string(), 10, 100, 5, 1, 2, "active".to_string())]);
+        let loaded = db.load_all();
+        let g1 = loaded.iter().find(|t| t.gid == "g1").unwrap();
+        assert_eq!(g1.downloaded, 10);
+
+        let changes_after_first = db.conn.lock().unwrap().total_changes();
+        db.flush(&[("g1".to_string(), 10, 100, 5, 1, 2, "active".to_string())]);
+        assert_eq!(db.conn.lock().unwrap().total_changes(), changes_after_first);
+        db.flush(&[("g1".to_string(), 25, 100, 5, 1, 2, "active".to_string())]);
+        assert!(db.conn.lock().unwrap().total_changes() > changes_after_first);
+        let loaded = db.load_all();
+        let g1 = loaded.iter().find(|t| t.gid == "g1").unwrap();
+        assert_eq!(g1.downloaded, 25);
+
+        db.clear_completed(&["g2".to_string()]);
+        let loaded = db.load_all();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].gid, "g1");
     }
 }

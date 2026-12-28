@@ -14,7 +14,7 @@ use iced::{Element, Subscription, Task};
 
 use crate::config::{self, Settings};
 use crate::db::Db;
-use crate::engine::{EngineCmd, EngineHandle, EventRx};
+use crate::engine::{EngineCmd, EngineEvent, EngineHandle, EventRx};
 use crate::i18n::{Fluent, Tr};
 use crate::message::{
     AddField, AddMsg, ConfirmAction, CtxTarget, EngineMsg, ExtensionMsg, Message, Page,
@@ -1436,6 +1436,57 @@ fn build_wake_stream(slot: &WakeSlot) -> impl iced::futures::Stream<Item = Messa
     )
 }
 
+fn engine_event_gid(event: &EngineEvent) -> Option<&str> {
+    match event {
+        EngineEvent::Added { gid, .. }
+        | EngineEvent::Progress { gid, .. }
+        | EngineEvent::TorrentAdded { gid, .. }
+        | EngineEvent::TaskDetails { gid, .. }
+        | EngineEvent::TaskDetailsFailed { gid }
+        | EngineEvent::SelectFilesFailed { gid }
+        | EngineEvent::TaskAdvancedLoaded { gid, .. }
+        | EngineEvent::TaskAdvancedLoadFailed { gid }
+        | EngineEvent::TaskAdvancedApplied { gid, .. }
+        | EngineEvent::TaskAdvancedApplyFailed { gid }
+        | EngineEvent::Ed2kSearchStarted { gid }
+        | EngineEvent::Ed2kSearchResults { gid, .. }
+        | EngineEvent::Ed2kSearchFailed { gid, .. } => Some(gid.as_str()),
+        EngineEvent::Removed(gid) => Some(gid.as_str()),
+        _ => None,
+    }
+}
+
+fn coalesce_engine_events(events: Vec<EngineEvent>) -> Vec<EngineEvent> {
+    let mut merged: Vec<EngineEvent> = Vec::with_capacity(events.len());
+    let mut progress_index: HashMap<String, usize> = HashMap::new();
+    for ev in events {
+        if let EngineEvent::Progress { .. } = &ev {
+            let gid = engine_event_gid(&ev).unwrap_or_default().to_string();
+            if let Some(&idx) = progress_index.get(&gid) {
+                let same_status = match (&merged[idx], &ev) {
+                    (
+                        EngineEvent::Progress { status: old, .. },
+                        EngineEvent::Progress { status: new, .. },
+                    ) => old == new,
+                    _ => false,
+                };
+                if same_status {
+                    merged[idx] = ev;
+                    continue;
+                }
+            }
+            progress_index.insert(gid, merged.len());
+            merged.push(ev);
+        } else {
+            if let Some(gid) = engine_event_gid(&ev).map(str::to_owned) {
+                progress_index.remove(&gid);
+            }
+            merged.push(ev);
+        }
+    }
+    merged
+}
+
 fn build_engine_stream(slot: &EventSlot) -> impl iced::futures::Stream<Item = Message> {
     let rx = {
         let mut guard = slot.0.lock().expect("event rx slot poisoned");
@@ -1445,10 +1496,31 @@ fn build_engine_stream(slot: &EventSlot) -> impl iced::futures::Stream<Item = Me
         64,
         move |mut sender: iced::futures::channel::mpsc::Sender<Message>| async move {
             if let Some(mut rx) = rx {
-                while let Some(ev) = rx.recv().await {
-                    let _ = sender
-                        .send(Message::Engine(EngineMsg::Event(Box::new(ev))))
-                        .await;
+                let mut batch: Vec<EngineEvent> = Vec::new();
+                loop {
+                    let Some(first) = rx.recv().await else {
+                        break;
+                    };
+                    batch.clear();
+                    batch.push(first);
+                    while let Ok(ev) = rx.try_recv() {
+                        batch.push(ev);
+                    }
+                    let merged = coalesce_engine_events(std::mem::take(&mut batch));
+                    let mut send_failed = false;
+                    for ev in merged {
+                        if sender
+                            .send(Message::Engine(EngineMsg::Event(Box::new(ev))))
+                            .await
+                            .is_err()
+                        {
+                            send_failed = true;
+                            break;
+                        }
+                    }
+                    if send_failed {
+                        break;
+                    }
                 }
             }
         },
@@ -2655,5 +2727,67 @@ fn tray_summary(state: &Remotrix) -> crate::tray::TraySummary {
         engine_degraded: state.engine_ui.aria2_fetch_error.is_some(),
         hidden: state.window.hidden_to_tray,
         labels,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress(gid: &str, status: &str, downloaded: u64) -> EngineEvent {
+        EngineEvent::Progress {
+            gid: gid.to_string(),
+            name: "file.bin".to_string(),
+            downloaded,
+            total: 100,
+            speed: 0,
+            upload_speed: 0,
+            status: status.to_string(),
+            connections: 0,
+            info_hash: None,
+            is_seeding: false,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    fn downloaded_of(event: &EngineEvent) -> u64 {
+        match event {
+            EngineEvent::Progress { downloaded, .. } => *downloaded,
+            _ => panic!("expected progress"),
+        }
+    }
+
+    #[test]
+    fn coalesce_keeps_latest_progress_for_same_gid_and_status() {
+        let merged = coalesce_engine_events(vec![
+            progress("a", "active", 1),
+            EngineEvent::GlobalSpeed {
+                download: 10,
+                upload: 0,
+            },
+            progress("a", "active", 2),
+            progress("b", "active", 3),
+        ]);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(downloaded_of(&merged[0]), 2);
+        assert!(matches!(merged[1], EngineEvent::GlobalSpeed { .. }));
+        assert_eq!(downloaded_of(&merged[2]), 3);
+    }
+
+    #[test]
+    fn coalesce_preserves_status_transitions_and_events_after_remove() {
+        let merged = coalesce_engine_events(vec![
+            progress("a", "active", 1),
+            progress("a", "complete", 100),
+            EngineEvent::Removed("a".to_string()),
+            progress("a", "active", 2),
+            progress("a", "active", 3),
+        ]);
+        assert_eq!(merged.len(), 4);
+        assert_eq!(downloaded_of(&merged[0]), 1);
+        assert_eq!(downloaded_of(&merged[1]), 100);
+        assert!(matches!(merged[2], EngineEvent::Removed(ref g) if g == "a"));
+        assert_eq!(downloaded_of(&merged[3]), 3);
     }
 }
