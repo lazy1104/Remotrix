@@ -19,7 +19,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 directories = "6"
-rfd = "0.17"
+rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 mundy = { version = "0.2", default-features = false, features = ["color-scheme", "accent-color", "async-io"] }
 fluent-templates = "0.15.1"
@@ -29,7 +29,7 @@ hex = "0.4"
 num-traits = "0.2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "socks"] }
 sha2 = "0.11"
-rusqlite = { version = "0.40", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 open = "5"
 libc = "0.2"
@@ -56,7 +56,7 @@ winres = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 libloading = "0.9"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
@@ -86,7 +86,7 @@ codegen-units = 16
 
 [dev-dependencies]
 axum = "0.8"
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 bytes = "1"
 rand = "0.10"
 rcgen = "0.14"
