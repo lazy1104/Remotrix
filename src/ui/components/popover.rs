@@ -72,10 +72,9 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let child_layout = layout
-            .children()
-            .next()
-            .expect("popover: content layout has no children");
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -102,10 +101,9 @@ where
         renderer: &iced::Renderer,
         operation: &mut dyn Operation<()>,
     ) {
-        let child_layout = layout
-            .children()
-            .next()
-            .expect("popover: content layout has no children");
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget_mut().operate(
             &mut tree.children[0],
             child_layout,
@@ -125,10 +123,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let child_layout = layout
-            .children()
-            .next()
-            .expect("popover: content layout has no children");
+        let Some(child_layout) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -181,10 +178,9 @@ where
             return mouse::Interaction::None;
         }
 
-        let child_layout = layout
-            .children()
-            .next()
-            .expect("popover: content layout has no children");
+        let Some(child_layout) = layout.children().next() else {
+            return mouse::Interaction::None;
+        };
         if !cursor.is_over(child_layout.bounds()) {
             return mouse::Interaction::None;
         }
@@ -211,10 +207,7 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        let child_layout = layout
-            .children()
-            .next()
-            .expect("popover: content layout has no children");
+        let child_layout = layout.children().next()?;
         self.content.as_widget_mut().overlay(
             &mut tree.children[0],
             child_layout,

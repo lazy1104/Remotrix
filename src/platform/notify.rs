@@ -324,7 +324,7 @@ impl Clone for NotifySlot {
 #[cfg(target_os = "linux")]
 pub fn build_notify_stream(slot: &NotifySlot) -> impl iced::futures::Stream<Item = Message> {
     let rx = {
-        let mut guard = slot.0.lock().expect("notify slot poisoned");
+        let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
     iced::stream::channel(
@@ -356,7 +356,7 @@ pub fn build_notify_stream(slot: &NotifySlot) -> impl iced::futures::Stream<Item
 #[cfg(target_os = "windows")]
 pub fn build_notify_stream(slot: &NotifySlot) -> impl iced::futures::Stream<Item = Message> {
     let rx = {
-        let mut guard = slot.0.lock().expect("notify slot poisoned");
+        let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
     iced::stream::channel(

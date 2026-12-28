@@ -1119,7 +1119,12 @@ pub(crate) fn handle(state: &mut Remotrix, msg: SettingsMsg) -> Task<Message> {
                     tracing::info!(offers = offer_count, "tray update notification sent");
                 }
                 let mut tasks = silent_tasks;
-                for tab in 0..state.update_dialog.as_ref().unwrap().offers.len() {
+                let tab_count = state
+                    .update_dialog
+                    .as_ref()
+                    .map(|dialog| dialog.offers.len())
+                    .unwrap_or(0);
+                for tab in 0..tab_count {
                     tasks.push(changelog_fetch_task(state, tab));
                 }
                 return Task::batch(tasks);

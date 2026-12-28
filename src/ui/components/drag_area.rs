@@ -124,10 +124,9 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let child = layout
-            .children()
-            .next()
-            .expect("drag_area: content layout has no children");
+        let Some(child) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget().draw(
             &tree.children[0],
             renderer,
@@ -150,10 +149,9 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let child = layout
-            .children()
-            .next()
-            .expect("drag_area: content layout has no children");
+        let Some(child) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -218,10 +216,9 @@ where
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
-        let child = layout
-            .children()
-            .next()
-            .expect("drag_area: content layout has no children");
+        let Some(child) = layout.children().next() else {
+            return;
+        };
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], child, renderer, operation);
@@ -235,10 +232,9 @@ where
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let child = layout
-            .children()
-            .next()
-            .expect("drag_area: content layout has no children");
+        let Some(child) = layout.children().next() else {
+            return mouse::Interaction::None;
+        };
         self.content.as_widget().mouse_interaction(
             &tree.children[0],
             child,
@@ -256,10 +252,7 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        let child = layout
-            .children()
-            .next()
-            .expect("drag_area: content layout has no children");
+        let child = layout.children().next()?;
         self.content.as_widget_mut().overlay(
             &mut tree.children[0],
             child,

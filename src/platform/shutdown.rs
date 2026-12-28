@@ -38,7 +38,9 @@ pub fn shutdown_system_blocking() -> Result<(), String> {
     if cmd.is_empty() {
         return Err("no shutdown command for this platform".to_string());
     }
-    let (program, args) = cmd.split_first().expect("non-empty command");
+    let (program, args) = cmd
+        .split_first()
+        .ok_or_else(|| "no shutdown command for this platform".to_string())?;
     let output = std::process::Command::new(program)
         .args(args)
         .output()

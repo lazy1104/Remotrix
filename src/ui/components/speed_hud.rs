@@ -137,15 +137,17 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Clip<'a, Mess
             return;
         };
         renderer.with_layer(bounds, |renderer| {
-            self.content.as_widget().draw(
-                tree,
-                renderer,
-                theme,
-                style,
-                layout.children().next().unwrap(),
-                cursor,
-                &clipped_viewport,
-            );
+            if let Some(child) = layout.children().next() {
+                self.content.as_widget().draw(
+                    tree,
+                    renderer,
+                    theme,
+                    style,
+                    child,
+                    cursor,
+                    &clipped_viewport,
+                );
+            }
         });
     }
 
@@ -163,15 +165,11 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Clip<'a, Mess
         if !cursor.is_over(layout.bounds()) {
             return;
         }
+        let Some(child) = layout.children().next() else {
+            return;
+        };
         self.content.as_widget_mut().update(
-            tree,
-            event,
-            layout.children().next().unwrap(),
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
+            tree, event, child, cursor, renderer, clipboard, shell, viewport,
         );
     }
 
@@ -182,12 +180,12 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Clip<'a, Mess
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        self.content.as_widget_mut().operate(
-            tree,
-            layout.children().next().unwrap(),
-            renderer,
-            operation,
-        );
+        let Some(child) = layout.children().next() else {
+            return;
+        };
+        self.content
+            .as_widget_mut()
+            .operate(tree, child, renderer, operation);
     }
 
     fn mouse_interaction(
@@ -201,13 +199,12 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Clip<'a, Mess
         if !cursor.is_over(layout.bounds()) {
             return mouse::Interaction::None;
         }
-        self.content.as_widget().mouse_interaction(
-            tree,
-            layout.children().next().unwrap(),
-            cursor,
-            viewport,
-            renderer,
-        )
+        let Some(child) = layout.children().next() else {
+            return mouse::Interaction::None;
+        };
+        self.content
+            .as_widget()
+            .mouse_interaction(tree, child, cursor, viewport, renderer)
     }
 }
 

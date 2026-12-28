@@ -198,7 +198,7 @@ pub fn app_update_dest(
     }
     match kind {
         InstallKind::AppImage => {
-            let target = appimage_path().expect("checked AppImage above");
+            let target = appimage_path().ok_or("not running as an AppImage")?;
             let parent = target
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -217,7 +217,7 @@ pub fn app_update_dest(
 pub fn apply_after_download(kind: InstallKind, dest: &Path) -> Result<AppUpdateOutcome, String> {
     match kind {
         InstallKind::AppImage => {
-            let target = appimage_path().expect("checked AppImage above");
+            let target = appimage_path().ok_or("not running as an AppImage")?;
             replace_appimage(dest, &target)?;
             Ok(AppUpdateOutcome {
                 kind,

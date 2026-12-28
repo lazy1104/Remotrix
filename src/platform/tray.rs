@@ -145,7 +145,7 @@ impl TrayManager {
         };
         if structural_changed {
             self.last = Some(structural);
-            *inner.dir.lock().expect("tray dir poisoned") = s.download_dir.clone();
+            *inner.dir.lock().unwrap_or_else(|e| e.into_inner()) = s.download_dir.clone();
             if let Err(e) = inner.handle.set_menu(build_menu(s)) {
                 tracing::debug!(error = %e, "tray: set_menu failed");
             }
@@ -228,7 +228,7 @@ fn event_callback(
                 Some(TrayMenuId::PauseAll) => Message::Task(TaskMsg::PauseAll),
                 Some(TrayMenuId::StartAll) => Message::Task(TaskMsg::StartAll),
                 Some(TrayMenuId::OpenDir) => {
-                    let path = dir.lock().expect("tray dir poisoned").clone();
+                    let path = dir.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     Message::Task(TaskMsg::OpenFolder(path))
                 }
                 Some(TrayMenuId::Settings) => Message::Tray(TrayMsg::OpenSettings),
@@ -297,7 +297,7 @@ impl Clone for TraySlot {
 
 pub fn build_tray_stream(slot: &TraySlot) -> impl iced::futures::Stream<Item = Message> {
     let rx = {
-        let mut guard = slot.0.lock().expect("tray slot poisoned");
+        let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
         guard.take()
     };
     iced::stream::channel(

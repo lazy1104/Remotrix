@@ -74,7 +74,7 @@ fn registry() -> &'static Mutex<HashMap<Id, Entry>> {
 /// `Instant::now()` for production use; the parameter exists so tests
 /// can drive deterministic instant sequences.
 pub fn tick(id: Id, hover: bool, now: Instant) -> f32 {
-    let mut map = registry().lock().expect("scroll_anim registry poisoned");
+    let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
     let entry = map.entry(id).or_insert(Entry {
         target: if hover { 1.0 } else { 0.0 },
         current: 0.0,
@@ -110,7 +110,7 @@ pub fn tick(id: Id, hover: bool, now: Instant) -> f32 {
 /// viewport changes during widget creation do not pop the scrollbar up
 /// on first render.
 pub fn note_scroll(id: Id, now: Instant) {
-    let mut map = registry().lock().expect("scroll_anim registry poisoned");
+    let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
     let entry = map.entry(id).or_insert(Entry {
         target: 1.0,
         current: 1.0,
@@ -127,7 +127,7 @@ pub fn note_scroll(id: Id, now: Instant) {
 /// inside its scroll-boost window. Used by `app::subscription` to mount
 /// or dismiss the 60 Hz tick.
 pub fn is_any_active() -> bool {
-    let map = registry().lock().expect("scroll_anim registry poisoned");
+    let map = registry().lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     map.values().any(|e| {
         let transitioning = (e.current - e.target).abs() > f32::EPSILON;
@@ -143,7 +143,7 @@ pub fn is_any_active() -> bool {
 /// for longer than [`GC_AFTER_IDLE`], so a long session with many
 /// `Id::unique()` calls does not leak memory.
 pub fn gc(now: Instant) {
-    let mut map = registry().lock().expect("scroll_anim registry poisoned");
+    let mut map = registry().lock().unwrap_or_else(|e| e.into_inner());
     map.retain(|_, e| {
         let transitioning = (e.current - e.target).abs() > f32::EPSILON;
         let boosting = e

@@ -72,15 +72,17 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Expand<'a, Me
             return;
         };
         renderer.with_layer(bounds, |renderer| {
-            self.content.as_widget().draw(
-                tree,
-                renderer,
-                theme,
-                style,
-                layout.children().next().unwrap(),
-                cursor,
-                &clipped_viewport,
-            );
+            if let Some(child) = layout.children().next() {
+                self.content.as_widget().draw(
+                    tree,
+                    renderer,
+                    theme,
+                    style,
+                    child,
+                    cursor,
+                    &clipped_viewport,
+                );
+            }
         });
     }
 
@@ -98,7 +100,10 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Expand<'a, Me
         let child = if self.progress >= 1.0 {
             layout
         } else {
-            layout.children().next().unwrap()
+            let Some(child) = layout.children().next() else {
+                return;
+            };
+            child
         };
         self.content.as_widget_mut().update(
             tree, event, child, cursor, renderer, clipboard, shell, viewport,
@@ -115,7 +120,10 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Expand<'a, Me
         let child = if self.progress >= 1.0 {
             layout
         } else {
-            layout.children().next().unwrap()
+            let Some(child) = layout.children().next() else {
+                return;
+            };
+            child
         };
         self.content
             .as_widget_mut()
@@ -133,7 +141,10 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Expand<'a, Me
         let child = if self.progress >= 1.0 {
             layout
         } else {
-            layout.children().next().unwrap()
+            let Some(child) = layout.children().next() else {
+                return mouse::Interaction::None;
+            };
+            child
         };
         self.content
             .as_widget()
@@ -151,7 +162,8 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for Expand<'a, Me
         let child = if self.progress >= 1.0 {
             layout
         } else {
-            layout.children().next().unwrap()
+            let child = layout.children().next()?;
+            child
         };
         self.content
             .as_widget_mut()

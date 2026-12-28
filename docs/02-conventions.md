@@ -6,9 +6,12 @@ Rust code, commit, or release-note entry.
 ---
 
 ## Code Conventions
-- **Module structure**: `src/` is organised by domain. Top level: `app.rs`, `lib.rs`, `main.rs`
+- **Module structure**: `src/` is organised by domain. Top level: `app/`, `lib.rs`, `main.rs`
   plus the submodules `config/`, `core/`, `engine/`, `integration/`, `platform/`, `storage/`,
   `ui/`, `update/`, `updaters/`. Inside each submodule, files split by feature (e.g.
+  `app/{state,init,actions,tasks,lifecycle,context,subscriptions,helpers,update_check,window_actions}.rs`,
+  `engine/{commands,ops,progress,runtime,session,sidecar,ed2k,install}.rs`,
+  `ui/color/theme/{mod,system,style/*}.rs`,
   `ui/{about,add,close,confirm,details,update}_dialog.rs`, `platform/{autostart,notify,tray,…}.rs`,
   `updaters/{app_updater,aria2_fetcher,download,updater}.rs`, `core/{i18n,logging,message,scheduler,task}.rs`,
   `storage/{db,ed2k_bootstrap,torrent_meta,trackers}.rs`).
