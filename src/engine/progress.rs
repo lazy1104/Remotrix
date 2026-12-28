@@ -90,19 +90,30 @@ pub fn is_metalink_file(p: &Path) -> bool {
 ///   `follow-torrent` so aria2 treats the payload as a regular file rather
 ///   than auto-loading it as a BitTorrent swarm (the caller has already
 ///   resolved it through `add_torrent` and wants the bytes saved as-is).
-/// - For `bt_metadata_only` metadata-only magnet downloads, set both
-///   `bt-metadata-only=true` and `bt-save-metadata=true` so aria2 stops
-///   after fetching the `.torrent` metadata and writes it back to disk.
-pub(crate) fn apply_bt_url_options(opts: &mut TaskOptions, url: &str, bt_metadata_only: bool) {
+/// - For `bt_metadata_only` magnet downloads: aria2-next < 3 uses the
+///   legacy `bt-metadata-only` + `bt-save-metadata`; 3.x retired both and
+///   uses `pause-metadata=true` instead so content downloads stay paused
+///   after metadata is resolved.
+pub(crate) fn apply_bt_url_options(
+    opts: &mut TaskOptions,
+    url: &str,
+    bt_metadata_only: bool,
+    capabilities: &EngineCapabilities,
+) {
     if is_torrent_url(url) {
         opts.extra_options
             .insert("follow-torrent".to_string(), "false".into());
     }
     if bt_metadata_only && is_magnet_url(url) {
-        opts.extra_options
-            .insert("bt-metadata-only".to_string(), "true".into());
-        opts.extra_options
-            .insert("bt-save-metadata".to_string(), "true".into());
+        if capabilities.supports_legacy_bt_metadata_only() {
+            opts.extra_options
+                .insert("bt-metadata-only".to_string(), "true".into());
+            opts.extra_options
+                .insert("bt-save-metadata".to_string(), "true".into());
+        } else {
+            opts.extra_options
+                .insert("pause-metadata".to_string(), "true".into());
+        }
     }
 }
 
@@ -240,4 +251,47 @@ pub(crate) async fn emit_progress(event_tx: &EventTx, s: &aria2_ws::response::St
         error_code: s.error_code.clone(),
         error_message: s.error_message.clone(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options_with_magnet(caps: &EngineCapabilities) -> TaskOptions {
+        let mut opts = TaskOptions::default();
+        apply_bt_url_options(
+            &mut opts,
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            true,
+            caps,
+        );
+        opts
+    }
+
+    #[test]
+    fn bt_metadata_uses_legacy_options_before_v3() {
+        let caps = EngineCapabilities::new(
+            Some("2.8.3".to_string()),
+            ["BitTorrent"].into_iter().map(str::to_string),
+        );
+        let opts = options_with_magnet(&caps);
+        assert!(opts.extra_options.contains_key("bt-metadata-only"));
+        assert!(opts.extra_options.contains_key("bt-save-metadata"));
+        assert!(!opts.extra_options.contains_key("pause-metadata"));
+    }
+
+    #[test]
+    fn bt_metadata_uses_pause_metadata_on_v3() {
+        let caps = EngineCapabilities::new(
+            Some("3.1.5".to_string()),
+            ["BitTorrent"].into_iter().map(str::to_string),
+        );
+        let opts = options_with_magnet(&caps);
+        assert!(!opts.extra_options.contains_key("bt-metadata-only"));
+        assert!(!opts.extra_options.contains_key("bt-save-metadata"));
+        assert_eq!(
+            opts.extra_options.get("pause-metadata"),
+            Some(&serde_json::Value::String("true".to_string()))
+        );
+    }
 }

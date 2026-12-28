@@ -74,10 +74,8 @@ pub struct Ed2kSearchUiState {
 
 #[derive(Debug, Clone)]
 pub struct Ed2kSearchSession {
-    #[allow(dead_code)]
     pub keyword: String,
     pub results: serde_json::Value,
-    #[allow(dead_code)]
     pub started_at_ms: i64,
 }
 
@@ -134,6 +132,10 @@ impl Ed2kSearchUiState {
         opts.insert(
             "minSourceCount".to_string(),
             serde_json::Value::String(self.min_sources.to_string()),
+        );
+        opts.insert(
+            "timeout".to_string(),
+            serde_json::Value::String(self.timeout_secs.to_string()),
         );
         Some(EngineCmd::Ed2kSearchStart {
             keyword: keyword.to_string(),
@@ -797,4 +799,41 @@ pub(super) fn time_pick_options() -> Vec<Labeled<String>> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ed2k_search_build_cmd_uses_v3_options_only() {
+        let mut state = Ed2kSearchUiState::new();
+        state.keyword = "ubuntu".to_string();
+        state.file_type = "video".to_string();
+        state.min_sources = 7;
+        state.timeout_secs = 30;
+        let Some(EngineCmd::Ed2kSearchStart {
+            keyword,
+            options,
+            timeout_secs,
+        }) = state.build_cmd()
+        else {
+            panic!("expected Ed2kSearchStart command");
+        };
+        assert_eq!(keyword, "ubuntu");
+        assert_eq!(timeout_secs, 30);
+        assert_eq!(
+            options.get("fileType"),
+            Some(&serde_json::Value::String("video".to_string()))
+        );
+        assert_eq!(
+            options.get("minSourceCount"),
+            Some(&serde_json::Value::String("7".to_string()))
+        );
+        assert_eq!(
+            options.get("timeout"),
+            Some(&serde_json::Value::String("30".to_string()))
+        );
+        assert_eq!(options.len(), 3);
+    }
 }

@@ -197,6 +197,9 @@ pub(super) fn ed2k_view<'a>(
             .into(),
         ))
         .push(follow_metalink_row(fluent, theme, settings, accent))
+        .push(iced::widget::Space::new().height(Length::Fixed(16.0)))
+        .push(group_title(fluent, Tr::Ed2kSearch, accent))
+        .push(ed2k_search_view(fluent, theme, settings_ui))
         .into()
 }
 
@@ -281,7 +284,6 @@ pub(super) fn follow_metalink_row<'a>(
         .into()
 }
 
-#[allow(dead_code)]
 pub(super) fn ed2k_search_view<'a>(
     fluent: &'a Fluent,
     _theme: &'a iced::Theme,
@@ -366,7 +368,6 @@ pub(super) fn ed2k_search_view<'a>(
     col.into()
 }
 
-#[allow(dead_code)]
 pub(super) fn ed2k_search_session_card<'a>(
     fluent: &'a Fluent,
     session: &'a Ed2kSearchSession,
@@ -446,7 +447,6 @@ pub(super) fn ed2k_search_session_card<'a>(
         .into()
 }
 
-#[allow(dead_code)]
 pub(super) struct Ed2kResultEntry {
     pub name: String,
     pub size_bytes: Option<u64>,
@@ -454,7 +454,6 @@ pub(super) struct Ed2kResultEntry {
     pub ed2k_link: Option<String>,
 }
 
-#[allow(dead_code)]
 pub(super) fn parse_ed2k_results(value: &serde_json::Value) -> Vec<Ed2kResultEntry> {
     let Some(arr) = value.get("results").and_then(|r| r.as_array()) else {
         return Vec::new();

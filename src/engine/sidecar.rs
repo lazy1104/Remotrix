@@ -3,6 +3,7 @@ use super::*;
 pub(crate) struct Sidecar {
     pub(crate) client: Client,
     pub(crate) child: Option<Child>,
+    pub(crate) capabilities: EngineCapabilities,
 }
 
 pub(crate) struct SidecarConfig {
@@ -201,9 +202,20 @@ impl Sidecar {
                 Ok(client) => {
                     tracing::info!(port, "aria2-ws connected");
                     prune_error_tasks_in_aria2(&client).await;
-                    let _ = client.get_version().await.map(|v| {
-                        tracing::info!(enabled_features = ?v.enabled_features, version = ?v.version, "aria2-next version");
-                    });
+                    let capabilities = match client.get_version().await {
+                        Ok(v) => {
+                            tracing::info!(
+                                enabled_features = ?v.enabled_features,
+                                version = ?v.version,
+                                "aria2-next version"
+                            );
+                            EngineCapabilities::from_version(&v)
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "aria2-next getVersion failed; using default capabilities");
+                            EngineCapabilities::default()
+                        }
+                    };
                     if let Some(pid) = child.id() {
                         let pid_path = config.session_path.join("aria2.pid");
                         if let Err(e) = std::fs::write(&pid_path, pid.to_string()) {
@@ -213,6 +225,7 @@ impl Sidecar {
                     return Ok(Sidecar {
                         client,
                         child: Some(child),
+                        capabilities,
                     });
                 }
                 Err(e) => {

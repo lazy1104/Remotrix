@@ -81,8 +81,8 @@ troubleshooting "why was my clipboard dialog slow / empty".
 modes per line:
 
 - **Whole-line mode** — the trimmed line *starts* with a known scheme (`http://` `https://`
-  `ftp://` `ftps://` `magnet:?` `ed2k://` `thunder://` `metalink://` `meta4://`, filtered by
-  `ClipboardLinkTypes`). The line is then split at every *subsequent* scheme occurrence, and
+  `magnet:?` `ed2k://` `thunder://` `metalink://` `meta4://`, filtered by `ClipboardLinkTypes`;
+  FTP was dropped because aria2-next 3.x does not provide it). The line is then split at every *subsequent* scheme occurrence, and
   each segment is one link. **Whitespace inside a segment belongs to the link**, so a file name
   with spaces (`/down/w ww`) survives. The segment ends at the first character that cannot be
   part of a URL: CJK text / CJK punctuation, `"` `<` `>`, or a `(` that starts a new word

@@ -13,14 +13,17 @@ the RPC protocol, build/runtime fetch, or the release profile.
 - **tokio runtime** manages the aria2-next subprocess + WebSocket RPC + progress polling
   (`src/engine/`):
   - `mod.rs` — channel/command/event types (`EngineCmd`, `EngineEvent`) and `spawn_engine()`
-  - `runtime.rs` — supervisor (`run_supervisor`), `boot`, 1 Hz `poll_loop`, notification task,
-    `on_sidecar_ready`
+  - `runtime.rs` — supervisor (`run_supervisor`), `boot`, 1 Hz `poll_loop` (global speed summed
+    from active tasks; slow scan reuses the last active snapshot and backs off 10s → 30s when idle),
+    notification task, `on_sidecar_ready`
   - `sidecar.rs` — `Sidecar::spawn`, RPC port selection, `--input-file` / `--save-session` args,
     post-spawn error-task pruning
   - `session.rs` — `session.txt` parsing/rewriting (`strip_error_tasks_from_session`)
   - `commands.rs` — command dispatch (`handle_client_cmd`), global options, speed limits
   - `ops.rs` — task add/remove/select-files helpers and URL/option helpers
   - `progress.rs` — status mapping, `ProgressSignature` dedupe, `emit_progress`
+  - `capabilities.rs` — `EngineCapabilities` parsed from `getVersion` (version/enabled features),
+    feature/retired-option filtering and cached unsupported option keys
   - `install.rs` — engine binary fetch/cache/verify helpers; `ed2k.rs` — ED2K hooks
 - Communication uses unbounded `tokio::sync::mpsc` channels:
   - **GUI → Engine**: `EngineCmd` via `CmdTx`
@@ -30,6 +33,9 @@ the RPC protocol, build/runtime fetch, or the release profile.
   binary at runtime from GitHub Releases (first launch) into `<data_dir>/aria2/`; an
   `ARIA2_BIN` override skips fetching entirely. Engine failures degrade gracefully (UI toast +
   `RetryAria2Fetch` / `RestartEngine`).
+- Engine capabilities parsed from `getVersion` drive option selection: 3.x uses `pause-metadata`
+  instead of the retired `bt-metadata-only` / `bt-save-metadata`, and global option pushes filter
+  unsupported/retired keys with per-key fallback.
 - Update check is **app-layer orchestrated** (`src/app/update_check.rs::check_updates`): fetch
   releases via `src/updaters/updater.rs` (`fetch_latest_release` / `fetch_releases_since`) → non-silent
   or app offers open a dialog; silent aria2 updates auto-stage via `EngineCmd::DownloadAria2Update`

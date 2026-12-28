@@ -14,6 +14,7 @@ use tokio::time::{interval, timeout, Duration};
 use crate::aria2_fetcher;
 use crate::task::{is_safe_out, TaskAdvancedOptions};
 
+pub(crate) mod capabilities;
 pub mod ed2k;
 pub mod install;
 pub(super) use ed2k::*;
@@ -25,6 +26,7 @@ pub(crate) mod runtime;
 pub(crate) mod session;
 pub(crate) mod sidecar;
 
+pub(crate) use capabilities::*;
 pub(crate) use commands::*;
 pub(crate) use ops::*;
 pub(crate) use progress::*;
@@ -293,6 +295,28 @@ mod tests {
             error_code: None,
             error_message: None,
         }
+    }
+
+    #[test]
+    fn active_speeds_sum_and_global_speed_dedupes() {
+        assert_eq!(crate::engine::runtime::sum_speeds([].into_iter()), (0, 0));
+        assert_eq!(
+            crate::engine::runtime::sum_speeds([(10, 2), (30, 5)].into_iter()),
+            (40, 7)
+        );
+        let mut last = None;
+        assert_eq!(
+            crate::engine::runtime::changed_global_speed(&mut last, (40, 7)),
+            Some((40, 7))
+        );
+        assert_eq!(
+            crate::engine::runtime::changed_global_speed(&mut last, (40, 7)),
+            None
+        );
+        assert_eq!(
+            crate::engine::runtime::changed_global_speed(&mut last, (0, 0)),
+            Some((0, 0))
+        );
     }
 
     #[test]

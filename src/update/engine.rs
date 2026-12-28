@@ -951,6 +951,17 @@ fn handle_event(state: &mut Remotrix, event: EngineEvent) -> Task<Message> {
                 );
                 toast_task = true;
             }
+            if stage == "warning" {
+                spawn_toast(
+                    state,
+                    ToastGroup::Engine,
+                    ToastKind::Warning,
+                    message.clone(),
+                    Some(Duration::from_secs(5)),
+                    false,
+                );
+                toast_task = true;
+            }
             state.engine_ui.aria2_status = Some((stage, message));
             if toast_task {
                 return Task::none();

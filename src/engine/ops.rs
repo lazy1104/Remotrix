@@ -250,6 +250,7 @@ pub(crate) fn strip_cookie_header(entry: &str) -> Option<&str> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn add_download_internal(
     client: &Client,
+    capabilities: &EngineCapabilities,
     urls: &[String],
     save_dir: &Path,
     split: u16,
@@ -287,7 +288,7 @@ pub(crate) async fn add_download_internal(
                 }
             }
         }
-        apply_bt_url_options(&mut opts, url, bt_metadata_only);
+        apply_bt_url_options(&mut opts, url, bt_metadata_only, capabilities);
         if url
             .trim_start()
             .to_ascii_lowercase()

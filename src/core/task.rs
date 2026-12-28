@@ -330,7 +330,7 @@ impl TaskStatus {
 ///   task is the parent of an ed2k-derived download).
 /// - `Metalink` — the task's first file URI uses the `metalink://` /
 ///   `meta4://` scheme, or the path ends in `.metalink` / `.meta4`.
-/// - `Uri` — fallback for ordinary HTTP(S)/FTP/whatever downloads.
+/// - `Uri` — fallback for ordinary HTTP(S) downloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum TaskKind {

@@ -16,8 +16,44 @@ pub(crate) async fn boot(
         stage: "starting".to_string(),
         message: "Starting aria2-next engine...".to_string(),
     });
-    let mut sidecar = Sidecar::spawn(&bin_path, config, event_tx).await?;
+    let (sidecar, applied) = match Sidecar::spawn(&bin_path, config, event_tx).await {
+        Ok(sidecar) => (sidecar, applied),
+        Err(e) => {
+            let rolled_back = if std::env::var_os("ARIA2_BIN").is_none() {
+                crate::config::aria2_bin_dir()
+                    .as_deref()
+                    .and_then(crate::aria2_fetcher::rollback_installed)
+            } else {
+                None
+            };
+            match rolled_back {
+                Some((version, previous_path)) => {
+                    tracing::warn!(
+                        error = %e,
+                        version = %version,
+                        "aria2-next failed to start; rolling back to previous version"
+                    );
+                    let _ = event_tx.send(EngineEvent::Aria2Status {
+                        stage: "warning".to_string(),
+                        message: format!("aria2-next failed to start; rolled back to {version}"),
+                    });
+                    let sidecar = Sidecar::spawn(&previous_path, config, event_tx).await?;
+                    return finish_boot(sidecar, restart_tx, generation, None).await;
+                }
+                None => return Err(e),
+            }
+        }
+    };
 
+    finish_boot(sidecar, restart_tx, generation, applied).await
+}
+
+async fn finish_boot(
+    mut sidecar: Sidecar,
+    restart_tx: &mpsc::UnboundedSender<u64>,
+    generation: u64,
+    applied: Option<String>,
+) -> Result<(Sidecar, Option<String>), String> {
     if let Some(mut child) = sidecar.child.take() {
         let tx = restart_tx.clone();
         let gen = generation;
@@ -31,6 +67,23 @@ pub(crate) async fn boot(
     Ok((sidecar, applied))
 }
 
+pub(crate) fn sum_speeds(speeds: impl Iterator<Item = (u64, u64)>) -> (u64, u64) {
+    speeds.fold((0u64, 0u64), |(down, up), (d, u)| {
+        (down.saturating_add(d), up.saturating_add(u))
+    })
+}
+
+pub(crate) fn changed_global_speed(
+    last: &mut Option<(u64, u64)>,
+    next: (u64, u64),
+) -> Option<(u64, u64)> {
+    if *last == Some(next) {
+        return None;
+    }
+    *last = Some(next);
+    Some(next)
+}
+
 pub(crate) async fn poll_loop(poll_client: Client, poll_event_tx: EventTx) {
     let mut ticker = interval(Duration::from_millis(1000));
     let mut slow = interval(Duration::from_secs(10));
@@ -40,6 +93,9 @@ pub(crate) async fn poll_loop(poll_client: Client, poll_event_tx: EventTx) {
     let mut orphan_grace: HashMap<String, u32> = HashMap::new();
     let mut last_logged_pct: HashMap<String, u32> = HashMap::new();
     let mut last_progress: HashMap<String, ProgressSignature> = HashMap::new();
+    let mut last_active: Vec<aria2_ws::response::Status> = Vec::new();
+    let mut last_global_speed: Option<(u64, u64)> = None;
+    let mut slow_idle_skips: u32 = 0;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -85,31 +141,40 @@ pub(crate) async fn poll_loop(poll_client: Client, poll_event_tx: EventTx) {
                     }
                     emit_progress(&poll_event_tx, s).await;
                 }
-                match timeout(RPC_TIMEOUT, poll_client.get_global_stat()).await {
-                    Ok(Ok(stat)) => {
-                        let _ = poll_event_tx.send(EngineEvent::GlobalSpeed {
-                            download: stat.download_speed,
-                            upload: stat.upload_speed,
-                        });
-                    }
-                    Ok(Err(e)) => tracing::warn!("get_global_stat: {e}"),
-                    Err(_) => tracing::debug!("get_global_stat timed out"),
+                let speed = sum_speeds(
+                    active
+                        .iter()
+                        .map(|s| (s.download_speed, s.upload_speed)),
+                );
+                if let Some((download, upload)) =
+                    changed_global_speed(&mut last_global_speed, speed)
+                {
+                    let _ = poll_event_tx.send(EngineEvent::GlobalSpeed { download, upload });
                 }
+                last_active = active;
             }
             _ = slow.tick() => {
-                let (active_res, waiting_res, stopped_res) = tokio::join!(
-                    timeout(RPC_TIMEOUT, poll_client.tell_active()),
+                if last_active.is_empty() {
+                    slow_idle_skips += 1;
+                    if slow_idle_skips < 3 {
+                        continue;
+                    }
+                    slow_idle_skips = 0;
+                } else {
+                    slow_idle_skips = 0;
+                }
+                let (waiting_res, stopped_res) = tokio::join!(
                     timeout(RPC_TIMEOUT, poll_client.tell_waiting(-1, 1000)),
                     timeout(RPC_TIMEOUT, poll_client.tell_stopped(-1, 1000)),
                 );
-                let (active, waiting, stopped) = match (active_res, waiting_res, stopped_res) {
-                    (Ok(Ok(a)), Ok(Ok(w)), Ok(Ok(s))) => (a, w, s),
+                let (waiting, stopped) = match (waiting_res, stopped_res) {
+                    (Ok(Ok(w)), Ok(Ok(s))) => (w, s),
                     _ => {
                         tracing::debug!("slow scan skipped (rpc failure/timeout)");
                         continue;
                     }
                 };
-                let mut all = active;
+                let mut all = last_active.clone();
                 all.extend(waiting);
                 all.extend(stopped);
                 let mut current: HashSet<&str> = HashSet::with_capacity(all.len());
@@ -190,10 +255,15 @@ pub(crate) fn on_sidecar_ready(sidecar: &Sidecar, event_tx: &EventTx) -> Vec<Joi
     let sync_client = sidecar.client.clone();
     let boot_client = sidecar.client.clone();
     let boot_event_tx = event_tx.clone();
+    let boot_capabilities = sidecar.capabilities.clone();
     tokio::spawn(async move {
         let opts = crate::config::load().effective_task_options();
-        if let Err(e) = apply_global_options(&boot_client, opts).await {
-            tracing::warn!("boot apply global options: {e}");
+        if let Err(e) = apply_global_options(&boot_client, &boot_capabilities, opts).await {
+            tracing::warn!(error = %e, "boot apply global options failed");
+            let _ = boot_event_tx.send(EngineEvent::Aria2Status {
+                stage: "warning".to_string(),
+                message: format!("Some engine options failed to apply: {e}"),
+            });
         }
         let _ = boot_event_tx.send(EngineEvent::EngineReady);
         let synced = sync_existing_tasks(&sync_client, &boot_event_tx).await;
@@ -252,7 +322,11 @@ pub(crate) fn on_sidecar_ready(sidecar: &Sidecar, event_tx: &EventTx) -> Vec<Joi
 }
 
 pub(crate) fn start_scheduler(sidecar: &Sidecar, event_tx: &EventTx) -> JoinHandle<()> {
-    run_scheduler(sidecar.client.clone(), event_tx.clone())
+    run_scheduler(
+        sidecar.client.clone(),
+        sidecar.capabilities.clone(),
+        event_tx.clone(),
+    )
 }
 
 pub(crate) async fn graceful_stop(client: &Client, event_tx: &EventTx, warn_msg: &str) {
@@ -455,7 +529,7 @@ pub(crate) async fn run_supervisor(mut cmd_rx: CmdRx, event_tx: EventTx) {
                     }
                     _ => {
                         if let Some(ref s) = sidecar {
-                            if let Err(e) = handle_client_cmd(&s.client, cmd, &event_tx).await {
+                            if let Err(e) = handle_client_cmd(&s.client, &s.capabilities, cmd, &event_tx).await {
                                 tracing::error!("cmd error: {e}");
                             }
                         } else {

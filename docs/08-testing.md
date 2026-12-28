@@ -30,6 +30,6 @@ run commands.
 
 ## Update / aria2 fixture rule
 - Pending-update fixtures **must be real, executable binaries** (or sandbox paths that don't shadow
-  an installed build). A shell placeholder that passes a `sha256` check can still fail the
-  pre-promote smoke semantics and, worse, get promoted and delete the working aria2 install. Full
-  detail: `docs/05-update-flow.md` ("pending-update promote can delete the working binary").
+  an installed build). Promotion now runs a pre-promote `--version` smoke test, so a non-working
+  placeholder is rejected and the current install stays intact. Full detail:
+  `docs/05-update-flow.md` ("Pending-update promotion is smoke-tested and rollback-safe").

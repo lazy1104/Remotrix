@@ -566,7 +566,6 @@ pub enum SettingKey {
     ExtensionAutoSubmit,
     DetectClipboardOnStart,
     ClipboardHttp,
-    ClipboardFtp,
     ClipboardMagnet,
     ClipboardEd2k,
     ClipboardThunder,

@@ -57,6 +57,26 @@ fn cleanup_ed2k_search_dir(path: &Path) {
     }
 }
 
+const ED2K_SEARCH_OPTION_KEYS: &[&str] = &[
+    "fileType",
+    "extension",
+    "minSize",
+    "maxSize",
+    "minSourceCount",
+    "minCompleteSourceCount",
+    "timeout",
+];
+
+fn sanitize_ed2k_search_options(
+    options: &mut serde_json::Map<String, serde_json::Value>,
+    timeout_secs: u32,
+) {
+    options.retain(|key, _| ED2K_SEARCH_OPTION_KEYS.contains(&key.as_str()));
+    options
+        .entry("timeout".to_string())
+        .or_insert_with(|| serde_json::Value::String(timeout_secs.max(1).to_string()));
+}
+
 pub(crate) async fn ed2k_search_start(
     client: &Client,
     keyword: &str,
@@ -83,19 +103,7 @@ pub(crate) async fn ed2k_search_start(
         }
     };
     let mut options = options;
-    let aria2 = crate::config::load();
-    if !aria2.aria2.ed2k_server.trim().is_empty() {
-        options
-            .entry("ed2k-server".to_string())
-            .or_insert(serde_json::Value::String(
-                aria2.aria2.ed2k_server.trim().to_string(),
-            ));
-    }
-    if let Err(e) =
-        crate::ed2k_bootstrap::inject_managed_bootstrap_options(&mut options, &aria2.aria2)
-    {
-        tracing::warn!(error = %e, "ed2k search: managed bootstrap injection failed");
-    }
+    sanitize_ed2k_search_options(&mut options, timeout_secs);
     let cache_status = crate::ed2k_bootstrap::bootstrap_status();
     tracing::info!(
         keyword = %keyword_trim,
@@ -206,4 +214,39 @@ pub(crate) async fn ed2k_search_cleanup(client: &Client, gid: &str, event_tx: &E
         cleanup_ed2k_search_dir(&dir);
     }
     let _ = event_tx;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_options_are_limited_to_v3_contract_and_get_timeout() {
+        let mut options = serde_json::Map::new();
+        options.insert(
+            "fileType".to_string(),
+            serde_json::Value::String("video".to_string()),
+        );
+        options.insert(
+            "minSourceCount".to_string(),
+            serde_json::Value::String("5".to_string()),
+        );
+        options.insert(
+            "ed2k-server".to_string(),
+            serde_json::Value::String("127.0.0.1:4661".to_string()),
+        );
+        options.insert(
+            "ed2k-server-list".to_string(),
+            serde_json::Value::String("/tmp/server.met".to_string()),
+        );
+        sanitize_ed2k_search_options(&mut options, 25);
+        assert!(options.contains_key("fileType"));
+        assert!(options.contains_key("minSourceCount"));
+        assert_eq!(
+            options.get("timeout"),
+            Some(&serde_json::Value::String("25".to_string()))
+        );
+        assert!(!options.contains_key("ed2k-server"));
+        assert!(!options.contains_key("ed2k-server-list"));
+    }
 }

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 降低引擎轮询开销：`poll_loop` 不再额外请求 `getGlobalStat`，改由活动任务速度汇总（变化时才上报）；10 秒慢扫描复用最近一次活动任务快照，并在空闲时降频到 30 秒，减少空闲与多任务时的 RPC 往返。
+
+### Fixed
+
+- 修复 aria2-next 全局选项下发被单个未知选项整体打断的问题：启动时读取并记录引擎版本与启用特性，按能力过滤不支持的选项；`changeGlobalOption` 遇到 `Unknown option` 时自动剔除该键重试并缓存，其余限速、代理等全局设置不会再丢失，部分失败会在界面提示。
+- 修复 aria2-next 待更新二进制校验通过但无法运行时替换掉可用版本的问题：应用待更新前先执行 `--version` 冒烟校验（5 秒超时），失败则保留当前版本并清理损坏的暂存文件；成功替换时保留旧二进制，新版本启动失败会自动回滚到上一可用版本。
+- 修复 aria2-next 3.x 下「仅获取 BT 元数据」模式会静默下载完整种子内容的问题：按引擎版本切换策略，旧版继续使用 `bt-metadata-only` / `bt-save-metadata`，3.x 改用 `pause-metadata` 让内容下载保持暂停；并补充对应单测。
+- 移除 aria2-next 3.x 已不支持的 FTP 链接识别与浏览器接管协议放行：剪贴板不再识别 `ftp://`，扩展 API 拒绝 FTP URL，设置页移除 FTP 链接类型选项，旧配置中的该字段会被安全忽略。
+- 恢复 ED2K 搜索界面并修正与 aria2-next 3.x 的 `ed2kSearch` 选项契约：只发送搜索参数（`fileType` / `minSourceCount` / `timeout` 等白名单字段），超时同时用于 RPC 与轮询截止；bootstrap 服务器/节点列表继续通过引擎启动参数传入，不再注入搜索 RPC。
+
 ## [0.6.0-beta.7] - 2026-12-28
 
 ### Changed

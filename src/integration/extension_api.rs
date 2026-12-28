@@ -388,7 +388,7 @@ fn url_scheme_allowed(url: &str) -> bool {
         .unwrap_or_default();
     matches!(
         scheme.as_str(),
-        "http" | "https" | "ftp" | "magnet" | "ed2k" | "thunder"
+        "http" | "https" | "magnet" | "ed2k" | "thunder"
     )
 }
 
@@ -634,6 +634,7 @@ mod tests {
         assert!(url_scheme_allowed("magnet:?xt=urn:btih:abc"));
         assert!(url_scheme_allowed("ed2k://|file|a|1|"));
         assert!(url_scheme_allowed("thunder://xxxx"));
+        assert!(!url_scheme_allowed("ftp://example.com/f"));
         assert!(!url_scheme_allowed("file:///etc/passwd"));
         assert!(!url_scheme_allowed("gopher://example.com"));
         assert!(!url_scheme_allowed("data:text/plain;base64,xx"));

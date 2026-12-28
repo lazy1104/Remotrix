@@ -319,11 +319,6 @@ pub(crate) fn handle(state: &mut Remotrix, msg: SettingsMsg) -> Task<Message> {
                         state.settings.clipboard_types.http = b;
                     }
                 }
-                SettingKey::ClipboardFtp => {
-                    if let SettingValue::Bool(b) = value {
-                        state.settings.clipboard_types.ftp = b;
-                    }
-                }
                 SettingKey::ClipboardMagnet => {
                     if let SettingValue::Bool(b) = value {
                         state.settings.clipboard_types.magnet = b;

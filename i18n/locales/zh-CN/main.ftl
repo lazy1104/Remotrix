@@ -99,7 +99,6 @@ nav-to-tasks-after-add = 新建任务后跳转下载页
 clipboard = 剪切板
 detect-clipboard-on-start = 自动检测剪切板中的下载链接
 link-type-http = HTTP/HTTPS 链接
-link-type-ftp = FTP 链接
 link-type-magnet = 磁力链接
 link-type-ed2k = ED2K 链接
 link-type-thunder = 迅雷链接

@@ -99,7 +99,6 @@ nav-to-tasks-after-add = Navigate to tasks after add
 clipboard = Clipboard
 detect-clipboard-on-start = Auto-detect download links from clipboard
 link-type-http = HTTP/HTTPS links
-link-type-ftp = FTP links
 link-type-magnet = Magnet links
 link-type-ed2k = ED2K links
 link-type-thunder = Thunder links

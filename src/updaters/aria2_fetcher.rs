@@ -1,4 +1,7 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use crate::config::aria2_bin_dir;
 use crate::download::{self, DownloadOpts, ProgressFn};
@@ -10,6 +13,8 @@ struct InstalledInfo {
     version: String,
     slug: String,
     sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous: Option<Box<InstalledInfo>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -55,19 +60,134 @@ pub fn apply_pending_update(dir: &Path) -> Result<Option<String>, String> {
             return Ok(None);
         }
     }
-    if let Ok(Some(old)) = read_installed_opt(dir) {
-        let old_name = format!("aria2-next-{}-{}", old.version, old.slug);
-        let old_path = dir.join(&old_name);
-        let _ = std::fs::remove_file(&old_path);
+    if let Err(e) = set_perms(&bin_path) {
+        tracing::warn!(error = %e, "pending aria2 update chmod failed; keeping current install");
+        let _ = std::fs::remove_file(&bin_path);
+        let _ = std::fs::remove_file(&pending_path);
+        return Ok(None);
     }
+    if let Err(e) = smoke_test_binary(&bin_path) {
+        tracing::warn!(
+            version = %pending.version,
+            error = %e,
+            "pending aria2 update failed smoke test; keeping current install"
+        );
+        let _ = std::fs::remove_file(&bin_path);
+        let _ = std::fs::remove_file(&pending_path);
+        return Ok(None);
+    }
+    let old = read_installed_opt(dir).ok().flatten();
+    if let Some(ref old) = old {
+        if let Some(ref older) = old.previous {
+            let older_path = dir.join(format!("aria2-next-{}-{}", older.version, older.slug));
+            if older_path != bin_path {
+                let _ = std::fs::remove_file(&older_path);
+            }
+        }
+    }
+    let previous = old.and_then(|mut old| {
+        let old_path = dir.join(format!("aria2-next-{}-{}", old.version, old.slug));
+        if old_path.exists() {
+            old.previous = None;
+            Some(Box::new(old))
+        } else {
+            None
+        }
+    });
     let installed = InstalledInfo {
         version: pending.version.clone(),
         slug: pending.slug.clone(),
         sha256: pending.sha256.clone(),
+        previous,
     };
     write_installed(dir, &installed)?;
     let _ = std::fs::remove_file(&pending_path);
     Ok(Some(pending.version))
+}
+
+fn smoke_test_binary(path: &Path) -> Result<(), String> {
+    let mut child = std::process::Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn --version: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                let mut output = String::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout.read_to_string(&mut output);
+                }
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut output);
+                }
+                return Err(format!("--version exited with {status}: {}", output.trim()));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("--version timed out after 5s".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait --version: {e}"));
+            }
+        }
+    }
+}
+
+/// Roll back an installed update to the previous binary recorded in
+/// `.installed`. Used when the newly promoted binary cannot start the RPC
+/// sidecar. Returns the restored version and its on-disk path on success.
+pub(crate) fn rollback_installed(dir: &Path) -> Option<(String, PathBuf)> {
+    let current = read_installed_opt(dir).ok().flatten()?;
+    let previous = current.previous?;
+    let previous_path = dir.join(format!("aria2-next-{}-{}", previous.version, previous.slug));
+    if !previous_path.exists() {
+        tracing::warn!(
+            version = %previous.version,
+            ?previous_path,
+            "aria2 rollback target missing"
+        );
+        return None;
+    }
+    match sha256_file(&previous_path) {
+        Ok(digest) if previous.sha256.is_empty() || digest == previous.sha256 => {}
+        Ok(_) => {
+            tracing::warn!("aria2 rollback target sha256 mismatch");
+            return None;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "aria2 rollback target unreadable");
+            return None;
+        }
+    }
+    let restored = InstalledInfo {
+        version: previous.version.clone(),
+        slug: previous.slug.clone(),
+        sha256: previous.sha256.clone(),
+        previous: None,
+    };
+    if let Err(e) = write_installed(dir, &restored) {
+        tracing::warn!(error = %e, "aria2 rollback write .installed failed");
+        return None;
+    }
+    tracing::warn!(
+        failed_version = %current.version,
+        restored_version = %previous.version,
+        "aria2-next rolled back to previous version"
+    );
+    Some((previous.version, previous_path))
 }
 
 /// Return the staged version string from `dir/.pending-update` if the
@@ -180,6 +300,7 @@ pub async fn ensure_aria2_next(
         version: release.version.clone(),
         slug: slug.to_string(),
         sha256: release.sha256.unwrap_or_default(),
+        previous: None,
     };
     write_installed(&dir, &installed)?;
 
@@ -321,6 +442,7 @@ fn self_heal_installed(
         version: version.to_string(),
         slug: slug.to_string(),
         sha256,
+        previous: None,
     };
     write_installed(dir, &info)
 }
@@ -396,5 +518,95 @@ mod tests {
             parse_version_from_filename("aria2-next-abc-linux-x86_64", "linux-x86_64"),
             None,
         );
+    }
+
+    #[cfg(unix)]
+    fn write_executable_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, body).unwrap();
+        let mut perms = std::fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_pending_update_smoke_tests_keeps_old_and_supports_rollback() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let old_version = "2.8.3";
+        let new_version = "3.1.5";
+        let slug = "linux-x86_64";
+        let old_path = dir.join(format!("aria2-next-{old_version}-{slug}"));
+        write_executable_script(&old_path, "#!/bin/sh\necho aria2 version 2.8.3\n");
+        let old_sha = sha256_file(&old_path).unwrap();
+        write_installed(
+            dir,
+            &InstalledInfo {
+                version: old_version.to_string(),
+                slug: slug.to_string(),
+                sha256: old_sha,
+                previous: None,
+            },
+        )
+        .unwrap();
+        let new_path = dir.join(format!("aria2-next-{new_version}-{slug}"));
+        write_executable_script(&new_path, "#!/bin/sh\necho aria2 version 3.1.5\n");
+        let new_sha = sha256_file(&new_path).unwrap();
+        stage_pending(dir, new_version, slug, Some(&new_sha)).unwrap();
+
+        assert_eq!(
+            apply_pending_update(dir).unwrap(),
+            Some(new_version.to_string())
+        );
+        assert!(old_path.exists(), "old binary should be kept for rollback");
+        assert!(!dir.join(".pending-update").exists());
+        let installed = read_installed(dir).unwrap();
+        assert_eq!(installed.version, new_version);
+        assert_eq!(
+            installed.previous.as_ref().map(|p| p.version.as_str()),
+            Some(old_version)
+        );
+
+        let (rolled_version, rolled_path) = rollback_installed(dir).unwrap();
+        assert_eq!(rolled_version, old_version);
+        assert_eq!(rolled_path, old_path);
+        let restored = read_installed(dir).unwrap();
+        assert_eq!(restored.version, old_version);
+        assert!(restored.previous.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_pending_update_rejects_binary_that_fails_smoke_test() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let old_version = "2.8.3";
+        let new_version = "3.1.5";
+        let slug = "linux-x86_64";
+        let old_path = dir.join(format!("aria2-next-{old_version}-{slug}"));
+        write_executable_script(&old_path, "#!/bin/sh\necho aria2 version 2.8.3\n");
+        let old_sha = sha256_file(&old_path).unwrap();
+        write_installed(
+            dir,
+            &InstalledInfo {
+                version: old_version.to_string(),
+                slug: slug.to_string(),
+                sha256: old_sha,
+                previous: None,
+            },
+        )
+        .unwrap();
+        let new_path = dir.join(format!("aria2-next-{new_version}-{slug}"));
+        write_executable_script(&new_path, "#!/bin/sh\nexit 1\n");
+        let new_sha = sha256_file(&new_path).unwrap();
+        stage_pending(dir, new_version, slug, Some(&new_sha)).unwrap();
+
+        assert_eq!(apply_pending_update(dir).unwrap(), None);
+        assert!(old_path.exists());
+        assert!(!new_path.exists(), "failed staged binary should be removed");
+        assert!(!dir.join(".pending-update").exists());
+        let installed = read_installed(dir).unwrap();
+        assert_eq!(installed.version, old_version);
     }
 }

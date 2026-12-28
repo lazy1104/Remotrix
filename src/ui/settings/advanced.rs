@@ -214,11 +214,6 @@ pub(super) fn advanced_view<'a>(
                 SettingKey::ClipboardHttp,
             ),
             labeled_checkbox(
-                fluent.get(Tr::LinkTypeFtp),
-                settings.clipboard_types.ftp,
-                SettingKey::ClipboardFtp,
-            ),
-            labeled_checkbox(
                 fluent.get(Tr::LinkTypeMagnet),
                 settings.clipboard_types.magnet,
                 SettingKey::ClipboardMagnet,

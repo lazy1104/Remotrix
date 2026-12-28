@@ -1,7 +1,7 @@
 //! Detects whether a clipboard payload (text or a pasted file path) should be
 //! offered as a download. Used by the periodic clipboard watcher in `app.rs`
 //! to decide whether a new payload is worth forwarding to the "Add download"
-//! dialog. URLs are classified by scheme (http / ftp / magnet / ed2k /
+//! dialog. URLs are classified by scheme (http / magnet / ed2k /
 //! thunder), and bare BitTorrent info-hashes are lifted into `magnet:` links.
 
 use std::collections::HashSet;
@@ -27,9 +27,6 @@ pub struct ClipboardLinkTypes {
     /// Whether `http://` / `https://` URLs are extracted from clipboard text.
     #[serde(default = "default_true")]
     pub http: bool,
-    /// Whether `ftp://` / `ftps://` URLs are extracted from clipboard text.
-    #[serde(default = "default_true")]
-    pub ftp: bool,
     /// Whether `magnet:?xt=urn:btih:...` links are extracted.
     #[serde(default = "default_true")]
     pub magnet: bool,
@@ -59,7 +56,6 @@ impl Default for ClipboardLinkTypes {
     fn default() -> Self {
         Self {
             http: true,
-            ftp: true,
             magnet: true,
             ed2k: true,
             thunder: true,
@@ -232,10 +228,6 @@ fn enabled_prefixes(prefs: &ClipboardLinkTypes) -> Vec<PrefixTransform> {
     if prefs.http {
         out.push(("http://", plain_url as fn(&str) -> String));
         out.push(("https://", plain_url as fn(&str) -> String));
-    }
-    if prefs.ftp {
-        out.push(("ftp://", plain_url as fn(&str) -> String));
-        out.push(("ftps://", plain_url as fn(&str) -> String));
     }
     if prefs.magnet {
         out.push(("magnet:?", plain_url as fn(&str) -> String));
@@ -611,8 +603,7 @@ fn thunder_url(token: &str) -> String {
             Ok(s) => {
                 let s = s.strip_prefix("AA").unwrap_or(&s);
                 let s = s.strip_suffix("ZZ").unwrap_or(s);
-                if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("ftp://")
-                {
+                if s.starts_with("http://") || s.starts_with("https://") {
                     s.to_string()
                 } else {
                     token.to_string()
@@ -1045,7 +1036,7 @@ fn build_probe_client(proxy: Option<&str>, user_agent: &str) -> Result<reqwest::
 
 /// Apply the user's [`WebpageFilterMode`] to a parsed clipboard payload,
 /// partitioning the URLs so that only `http`/`https` entries are
-/// inspected (magnet / ed2k / ftp / bt_infohash / metalink are always
+/// inspected (magnet / ed2k / thunder / bt_infohash / metalink are always
 /// preserved). Returns `None` when filtering removes every URL, so the
 /// watcher treats the clipboard as "nothing to download" and short-
 /// circuits the dialog.
@@ -1057,7 +1048,7 @@ fn build_probe_client(proxy: Option<&str>, user_agent: &str) -> Result<reqwest::
 /// # Recognition flow
 ///
 /// 1. Partition the parsed URLs into `http`/`https` (filtered) and
-///    everything else (always kept: `magnet:`, `ed2k:`, `ftp:`, bare
+///    everything else (always kept: `magnet:`, `ed2k:`, `thunder:`, bare
 ///    info-hash, `metalink:`).
 /// 2. If the partition is empty or mode is `Off`, return the input
 ///    unchanged — no probe client is even constructed.
@@ -1163,12 +1154,15 @@ mod tests {
     #[test]
     fn extracts_links_from_mixed_text() {
         let p = parse_clipboard(
-            "这是链接 ftp://mirror.example.com/a.iso 后面的文字 http://example.com/b.iso",
+            "这是链接 https://mirror.example.com/a.iso 后面的文字 http://example.com/b.iso",
             prefs(),
         );
         assert_eq!(
             urls_of(p),
-            vec!["ftp://mirror.example.com/a.iso", "http://example.com/b.iso"]
+            vec![
+                "https://mirror.example.com/a.iso",
+                "http://example.com/b.iso"
+            ]
         );
     }
 
@@ -1353,8 +1347,8 @@ mod tests {
     #[test]
     fn line_mode_respects_disabled_type_pref() {
         let mut p = prefs();
-        p.ftp = false;
-        let line = "ftp://mirror.example.com/a.iso ftp://mirror.example.com/b.iso";
+        p.http = false;
+        let line = "http://mirror.example.com/a.iso http://mirror.example.com/b.iso";
         assert_eq!(parse_clipboard(line, p), None);
     }
 
@@ -1368,15 +1362,22 @@ mod tests {
     #[test]
     fn disabled_type_is_not_extracted() {
         let mut p = prefs();
-        p.ftp = false;
-        assert_eq!(parse_clipboard("ftp://mirror.example.com/a.iso", p), None);
+        p.http = false;
+        assert_eq!(parse_clipboard("http://mirror.example.com/a.iso", p), None);
+    }
+
+    #[test]
+    fn ftp_links_are_not_extracted() {
+        assert_eq!(
+            parse_clipboard("ftp://mirror.example.com/a.iso", prefs()),
+            None
+        );
     }
 
     #[test]
     fn all_types_disabled_yields_none() {
         let p = ClipboardLinkTypes {
             http: false,
-            ftp: false,
             magnet: false,
             ed2k: false,
             thunder: false,

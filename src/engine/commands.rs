@@ -2,6 +2,7 @@ use super::*;
 
 pub(crate) async fn handle_client_cmd(
     client: &Client,
+    capabilities: &EngineCapabilities,
     cmd: EngineCmd,
     event_tx: &EventTx,
 ) -> Result<(), String> {
@@ -16,6 +17,7 @@ pub(crate) async fn handle_client_cmd(
             tracing::info!(?urls, ?save_dir, split, "add download");
             add_download_internal(
                 client,
+                capabilities,
                 &urls,
                 &save_dir,
                 split,
@@ -44,6 +46,7 @@ pub(crate) async fn handle_client_cmd(
             );
             add_download_internal(
                 client,
+                capabilities,
                 &urls,
                 &save_dir,
                 split,
@@ -322,7 +325,7 @@ pub(crate) async fn handle_client_cmd(
             options.gid = Some(gid.clone());
             options.r#continue = Some(true);
             options.auto_file_renaming = Some(true);
-            apply_bt_url_options(&mut options, &url, bt_metadata_only);
+            apply_bt_url_options(&mut options, &url, bt_metadata_only, capabilities);
             if options.out.is_none() {
                 if let Some(name) = basename(&url) {
                     if is_safe_out(&name) {
@@ -375,7 +378,7 @@ pub(crate) async fn handle_client_cmd(
             options.r#continue = Some(false);
             options.auto_file_renaming = Some(true);
             advanced.apply(&mut options);
-            apply_bt_url_options(&mut options, &url, bt_metadata_only);
+            apply_bt_url_options(&mut options, &url, bt_metadata_only, capabilities);
             match client
                 .add_uri(vec![url.clone()], Some(options), None, None)
                 .await
@@ -427,7 +430,7 @@ pub(crate) async fn handle_client_cmd(
         }
         EngineCmd::ApplyAria2Options { options } => {
             tracing::info!("apply aria2 options");
-            if let Err(e) = apply_global_options(client, options).await {
+            if let Err(e) = apply_global_options(client, capabilities, options).await {
                 tracing::warn!("apply_global_options: {e}");
             }
         }
@@ -470,18 +473,45 @@ pub(crate) async fn handle_client_cmd(
 
 pub(crate) async fn apply_global_options(
     client: &Client,
+    capabilities: &EngineCapabilities,
     options: TaskOptions,
 ) -> Result<(), String> {
-    let params = serde_json::to_value(options).map_err(|e| format!("serialize options: {e}"))?;
-    match timeout(
-        RPC_TIMEOUT,
-        client.call_and_wait::<String>("changeGlobalOption", vec![params]),
-    )
-    .await
-    {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(format!("change_global_option: {e}")),
-        Err(_) => Err("change_global_option timed out".into()),
+    let value = serde_json::to_value(options).map_err(|e| format!("serialize options: {e}"))?;
+    let serde_json::Value::Object(mut map) = value else {
+        return Err("serialized options are not an object".into());
+    };
+    capabilities.filter_global_options(&mut map);
+    if map.is_empty() {
+        return Ok(());
+    }
+    loop {
+        let params = vec![serde_json::Value::Object(map.clone())];
+        match timeout(
+            RPC_TIMEOUT,
+            client.call_and_wait::<String>("changeGlobalOption", params),
+        )
+        .await
+        {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(e)) => {
+                let message = e.to_string();
+                if let Some(key) = unknown_option_from_error(&message) {
+                    if map.remove(&key).is_some() {
+                        capabilities.note_unsupported_option(&key);
+                        tracing::warn!(
+                            option = %key,
+                            "aria2 rejected unknown global option; retrying without it"
+                        );
+                        if map.is_empty() {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                }
+                return Err(format!("change_global_option: {e}"));
+            }
+            Err(_) => return Err("change_global_option timed out".into()),
+        }
     }
 }
 
@@ -502,6 +532,7 @@ pub(crate) fn trigger_missing_files_check(client: Client, event_tx: EventTx) {
 
 pub(crate) async fn apply_speed_limits(
     client: &Client,
+    capabilities: &EngineCapabilities,
     settings: &crate::config::Settings,
     inside: bool,
 ) {
@@ -526,14 +557,18 @@ pub(crate) async fn apply_speed_limits(
         extra_options: extra,
         ..Default::default()
     };
-    if let Err(e) = apply_global_options(client, options).await {
+    if let Err(e) = apply_global_options(client, capabilities, options).await {
         tracing::warn!("apply scheduled speed limits failed: {e}");
     } else {
         tracing::info!(inside, "scheduled speed limit window transition");
     }
 }
 
-pub(crate) fn run_scheduler(client: Client, event_tx: EventTx) -> JoinHandle<()> {
+pub(crate) fn run_scheduler(
+    client: Client,
+    capabilities: EngineCapabilities,
+    event_tx: EventTx,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let settings = crate::config::load();
         let schedule = settings.speed_limit_schedule.clone();
@@ -553,10 +588,10 @@ pub(crate) fn run_scheduler(client: Client, event_tx: EventTx) -> JoinHandle<()>
             let cur = schedule.active_at(&now);
             if cur && !inside {
                 inside = true;
-                apply_speed_limits(&client, &settings, true).await;
+                apply_speed_limits(&client, &capabilities, &settings, true).await;
             } else if !cur && inside {
                 inside = false;
-                apply_speed_limits(&client, &settings, false).await;
+                apply_speed_limits(&client, &capabilities, &settings, false).await;
             }
 
             if missing_enabled && last_missing_check.elapsed() >= MISSING_CHECK_INTERVAL {

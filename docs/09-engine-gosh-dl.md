@@ -38,8 +38,7 @@ degrading Metalink support is acceptable** when weighing a gosh-dl switch. This 
 capability blocker lifted; treat it as design direction, not yet a shipped removal.
 
 Implication: if gosh-dl is adopted, plan to also remove the ED2K surface (`src/engine/ed2k.rs`,
-`src/storage/ed2k_bootstrap.rs`, hidden search UI, `ed2k://` scheme, README claims — supersedes
-P0-4 / P1-4 / P1-5) and downgrade/remove Metalink 4 adds, updating `docs/goal.md` and `docs/06-ed2k.md`.
+`src/storage/ed2k_bootstrap.rs`, ED2K search UI, `ed2k://` scheme, README claims) and downgrade/remove Metalink 4 adds, updating `docs/goal.md` and `docs/06-ed2k.md`.
 
 ## Capability comparison vs current aria2-next integration
 
@@ -119,7 +118,7 @@ the RPC surface Remotrix actually calls (`src/engine/mod.rs`):
 | `saveSession()` / `--input-file` / `--save-session` | built-in SQLite / `FileStorage` / custom `Storage` | No explicit save call; `shutdown()` flushes. Restored Downloads that were `connecting/downloading/seeding` come back **paused** and need `resume`/`resume_all` (plan startup sync accordingly). |
 | `shutdown()` / `forceShutdown()` | `engine.shutdown().await` | Single graceful API; after shutdown `add_*`/`resume` return `EngineError::Shutdown`. Process-level `--stop-with-process` guard is obsolete in-process. |
 | `getVersion()` capability probing | none needed (compile-time) | `EngineCapabilities`/option allow-list hardening (P0-6) becomes unnecessary; version pinning is a Cargo dependency. |
-| `ed2kSearch` (hidden) | none | Removed with ED2K surface (accepted). |
+| `ed2kSearch` | none | Removed with ED2K surface (accepted). |
 | `aria2.getOption` cookie/header readback | none | Stop reading Cookie from engine; keep authoritative task advanced options in Remotrix SQLite (fixes P0-5 by construction). |
 | `getUris`/`getServers` etc. unused | n/a | Not called by Remotrix. |
 

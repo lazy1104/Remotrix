@@ -58,11 +58,17 @@ so silent missed updates no longer look like "已是最新" and the fallback fre
 The `assets_url` call is one extra GET per affected release (zero in steady state). All lines are
 instrumentation-only — no behavior change beyond the fallback itself.
 
-## Known limitation — pending-update promote can delete the working binary
-`aria2_fetcher::apply_pending_update` (`src/updaters/aria2_fetcher.rs`) deletes the previously installed
-aria2-next binary as part of promoting a `.pending-update` whose `sha256` matches the staged file.
-SHA verification protects against corruption, not against a valid file that is not a working
-aria2-next — such a staged binary will still pass and nuke the working install. A robustness hardening
-(pre-promote `spawn` smoke test, or backup-and-rollback) is a known follow-up but not yet
-implemented. Test fixtures for pending-update flows must use real, executable binaries (or sandbox
-paths that don't shadow an existing install).
+## Pending-update promotion is smoke-tested and rollback-safe
+`aria2_fetcher::apply_pending_update` (`src/updaters/aria2_fetcher.rs`) verifies the staged
+`.pending-update` sha256, forces executable permissions, then runs the candidate with `--version`
+(5 s timeout) before promoting it. A candidate that fails to spawn/exit or times out is removed
+together with `.pending-update`, while the current `.installed` and binary stay untouched.
+
+On successful promotion the previous binary is kept on disk and recorded in `.installed`
+(`previous` field, one-level backup). If `boot` (`src/engine/runtime.rs`) cannot bring the new
+binary up to the RPC handshake, it calls `rollback_installed`, restores `.installed` to the
+previous version, emits an `Aria2Status` warning, and retries boot with the backup binary. An
+explicit `ARIA2_BIN` override bypasses rollback.
+
+Test fixtures for pending-update flows must use real, executable binaries (or sandbox paths that
+don't shadow an existing install) because `--version` is actually executed.
