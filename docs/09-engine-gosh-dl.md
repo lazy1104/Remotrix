@@ -1,6 +1,7 @@
 # Remotrix — Candidate Engine: Embedded `gosh-dl`
 
-Plan / evaluation note, recorded 2026-12-28. **Not an implemented decision yet** — no code changes.
+Plan / evaluation note, recorded 2026-12-28. **Not an implemented decision yet** — no production
+code changes; spike work lives on branch `spike/gosh-dl`.
 Companion to `docs/todo.md` §"Engine dependency decision: keep or replace `aria2-next`?".
 
 ---
@@ -125,6 +126,47 @@ Takeaway: the official guide confirms the core control-plane mapping is straight
 **no JSON-RPC shim is needed**; the real migration work is the parts the guide omits — settings
 options outside `DownloadOptions`, per-task live editing, persistence/ID migration, startup
 restore-paused semantics, event-lag handling, and removing ED2K/Metalink UI/doc claims.
+
+## Spike results (2026-12-28, branch `spike/gosh-dl`, commit `355c32b`)
+
+Setup: `gosh-dl 0.7.0` added as a **dev-dependency** in the spike worktree, with a self-contained
+local HTTP server harness in `examples/gosh_spike.rs` (`cargo run --example gosh_spike`; `cargo fmt
+--check` and `cargo clippy --example gosh_spike -- -D warnings` pass). No production code touched.
+
+Observed:
+
+- **Dependency conflict with built-in SQLite storage**: gosh-dl's default `storage` feature pulls
+  `rusqlite ^0.43` → `libsqlite3-sys 0.40`, which conflicts with Remotrix's `rusqlite 0.40` →
+  `libsqlite3-sys 0.38` (both `links = "sqlite3"`). Workaround used: `default-features = false`,
+  `features = ["http", "torrent", "metalink"]`, and inject `FileStorage` via `with_storage`. This is
+  actually preferable for Remotrix (avoid a second SQLite schema; use FileStorage or a custom
+  `Storage` adapter over Remotrix's own DB). Alternative: bump Remotrix to `rusqlite 0.43`.
+- **HTTP multi-connection + auth header + SHA-256 checksum**: PASS — 4 MiB local file, peak 4
+  simultaneous connections, required `X-Spike: ok` header enforced by server, checksum verified,
+  output bytes identical, final state `Completed`, `status.gid()` populated.
+- **Events**: `Progress` + `Completed` delivered; only 1 progress event for a fast 4 MiB transfer, so
+  the UI must not rely on progress events for smooth bars (poll `status()` / coalesce, same as
+  current polling model).
+- **`start_paused` + `resume`**: PASS — `add_http` with `start_paused: true` reports `Paused`, then
+  `resume` downloads and completes.
+- **Torrent (BEP 19 HTTP webseed, single-file, SHA-1 piece verification)**: PASS —
+  `add_torrent(bytes, opts)` parses a hand-built single-file torrent, fetches pieces from the local
+  HTTP webseed, verifies piece hashes, final state `Seeding`. Confirms the documented semantics:
+  `Seeding` is reported before `Completed`; `Completed` only follows when seeding stops/ratio is hit.
+  Product decision needed for Remotrix UI: treat `Seeding` as download-finished when seeding is not
+  configured, or keep seeding state.
+- **Persistence via `FileStorage`**: PASS — after `shutdown()` and reopening with the same storage
+  dir, 3 downloads restored; HTTP completed tasks remain `Completed`. **Caveat**: a task that was
+  `Seeding` at shutdown was restored as `Completed`, whereas README says seeding tasks restore as
+  `Paused`. Verify crash-restart (no graceful shutdown) and report/confirm upstream; don't rely on
+  restored state being `Paused` for torrents until checked.
+- **Build**: +37 crates in `Cargo.lock` (with storage disabled), Rust 1.96 builds fine (MSRV 1.89).
+  `gosh-dl` links `reqwest 0.13` already used by Remotrix (same major), so no duplicate HTTP stack.
+- **Not yet covered by spike**: TLS/HTTPS, real DHT/PEX swarm/magnet metadata fetch, NAT/peer
+  interoperability, `set_config` runtime limits/schedules, proxy (global/per-task), Metalink `.meta4`,
+  `verify`/`repair`, `open_reader`, multi-file torrent, file conflict policies, Windows/macOS build.
+  Next spike increment should cover magnet/torrent metadata + proxy + limits, and compare behavior
+  against `tests/download_e2e.rs` scenarios.
 
 ## Staged plan
 
