@@ -135,12 +135,22 @@ local HTTP server harness in `examples/gosh_spike.rs` (`cargo run --example gosh
 
 Observed:
 
-- **Dependency conflict with built-in SQLite storage**: gosh-dl's default `storage` feature pulls
-  `rusqlite ^0.43` → `libsqlite3-sys 0.40`, which conflicts with Remotrix's `rusqlite 0.40` →
-  `libsqlite3-sys 0.38` (both `links = "sqlite3"`). Workaround used: `default-features = false`,
-  `features = ["http", "torrent", "metalink"]`, and inject `FileStorage` via `with_storage`. This is
-  actually preferable for Remotrix (avoid a second SQLite schema; use FileStorage or a custom
-  `Storage` adapter over Remotrix's own DB). Alternative: bump Remotrix to `rusqlite 0.43`.
+- **Dependency conflict with built-in SQLite storage (resolved)**: gosh-dl's default `storage`
+  feature pulls `rusqlite ^0.43` → `libsqlite3-sys 0.40`, which conflicted with Remotrix's old
+  `rusqlite 0.40` → `libsqlite3-sys 0.38` (both `links = "sqlite3"`). Resolved on `main` by
+  upgrading Remotrix to `rusqlite 0.43` (`fd7ca3e`); the spike branch was rebased and now runs with
+  gosh-dl's default `storage` feature enabled (single `libsqlite3-sys 0.40` in the graph) while the
+  example still exercises `FileStorage`. `SqliteStorage` itself is not exercised yet; a custom
+  `Storage` adapter over Remotrix's own DB remains an option.
+- **Dependency audit (2026-12-28, `main` `fd7ca3e`)**: bumped `rusqlite 0.40 → 0.43` (aligns with
+  gosh-dl; 0.44 uses `libsqlite3-sys 0.41` and would re-conflict until gosh-dl bumps), `rfd 0.17 →
+  0.18`, `windows 0.62 → 0.101`, `axum-server 0.8 → 0.9`, plus `cargo update` compatible updates
+  (`salvo 1.0.1 → 1.3.0`, `tokio 1.54 → 1.55`, `reqwest 0.13.5`, `notify-rust 4.19.1`, etc.).
+  Skipped `system-fonts 0.2.1` — it is a full API rewrite (`SystemFonts`/`FontQuery`, old
+  `FoundFont`/`find_for_system_locale`/`system_locale` removed) and needs its own migration.
+  `cargo check --workspace --all-targets`, `cargo test --workspace` (370 unit + e2e skips pass),
+  `cargo clippy --workspace --all-targets`, `cargo fmt --check`, and
+  `cargo check --workspace --target x86_64-pc-windows-gnu` all pass.
 - **HTTP multi-connection + auth header + SHA-256 checksum**: PASS — 4 MiB local file, peak 4
   simultaneous connections, required `X-Spike: ok` header enforced by server, checksum verified,
   output bytes identical, final state `Completed`, `status.gid()` populated.
