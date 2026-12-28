@@ -160,6 +160,7 @@ pub(crate) struct EngineUiState {
     pub(crate) aria2_download_progress: Option<(u64, u64)>,
     pub(crate) aria2_download_silent: bool,
     pub(crate) app_update_progress: Option<(u64, u64)>,
+    pub(crate) app_update_toast_id: Option<u64>,
 }
 
 impl EngineUiState {
@@ -178,6 +179,7 @@ impl EngineUiState {
             aria2_download_progress: None,
             aria2_download_silent: false,
             app_update_progress: None,
+            app_update_toast_id: None,
         }
     }
 }

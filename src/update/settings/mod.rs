@@ -919,6 +919,9 @@ pub(crate) fn handle(state: &mut Remotrix, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AppUpdateFailed { error } => {
             state.app_update_in_flight = false;
             state.engine_ui.app_update_progress = None;
+            if let Some(id) = state.engine_ui.app_update_toast_id.take() {
+                dismiss_toast(state, id);
+            }
             spawn_toast(
                 state,
                 ToastGroup::General,
@@ -932,6 +935,9 @@ pub(crate) fn handle(state: &mut Remotrix, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AppUpdateReady { outcome } => {
             state.app_update_in_flight = false;
             state.engine_ui.app_update_progress = None;
+            if let Some(id) = state.engine_ui.app_update_toast_id.take() {
+                dismiss_toast(state, id);
+            }
             let label = state.fluent.get(Tr::UpdateApply);
             let toast = Toast::new(
                 ToastKind::Normal,
@@ -1356,8 +1362,11 @@ fn kick_off_app_update(
     };
     state.app_update_in_flight = true;
     state.engine_ui.app_update_progress = None;
+    if let Some(id) = state.engine_ui.app_update_toast_id.take() {
+        dismiss_toast(state, id);
+    }
     if show_downloading_toast {
-        spawn_toast(
+        let id = spawn_toast(
             state,
             ToastGroup::General,
             ToastKind::Normal,
@@ -1365,6 +1374,7 @@ fn kick_off_app_update(
             None,
             true,
         );
+        state.engine_ui.app_update_toast_id = Some(id);
     }
     let download_url = offer.download_url.clone();
     let offer_sha256 = offer.sha256.clone();

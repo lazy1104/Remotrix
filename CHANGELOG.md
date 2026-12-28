@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 修复应用更新时「正在下载更新…」toast 在下载完成后不会消失、与「准备更新」toast 同时残留的问题：现在记录下载中 toast 的 id，并在更新就绪、失败或重新开始时主动关闭它。
 - 修复 Windows 资源管理器重启后系统托盘图标不再恢复的问题：托盘守护窗口从收不到 `TaskbarCreated` 广播的 message-only 窗口（`HWND_MESSAGE`）改为隐藏的顶层窗口，并移到守护线程自身创建与泵消息，确保 Explorer 重启后能收到广播并重建托盘；重建后还会做健康检查，失败时自动重试数次。
 
 ### Fixed
