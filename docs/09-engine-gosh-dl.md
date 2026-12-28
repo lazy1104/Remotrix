@@ -1,7 +1,8 @@
 # Remotrix — Candidate Engine: Embedded `gosh-dl`
 
-Plan / evaluation note, recorded 2026-12-28. **Not an implemented decision yet** — no production
-code changes; spike work lives on branch `spike/gosh-dl`.
+Plan / evaluation note, recorded 2026-12-28. **Direction (user-confirmed 2026-12-28): the next
+release targets a direct switch to `gosh-dl`** (ED2K/Metalink drops accepted). Production
+implementation is not started; spike work lives on branch `spike/gosh-dl`.
 Companion to `docs/todo.md` §"Engine dependency decision: keep or replace `aria2-next`?".
 
 ---
@@ -172,11 +173,29 @@ Observed:
   restored state being `Paused` for torrents until checked.
 - **Build**: +37 crates in `Cargo.lock` (with storage disabled), Rust 1.96 builds fine (MSRV 1.89).
   `gosh-dl` links `reqwest 0.13` already used by Remotrix (same major), so no duplicate HTTP stack.
-- **Not yet covered by spike**: TLS/HTTPS, real DHT/PEX swarm/magnet metadata fetch, NAT/peer
-  interoperability, `set_config` runtime limits/schedules, proxy (global/per-task), Metalink `.meta4`,
-  `verify`/`repair`, `open_reader`, multi-file torrent, file conflict policies, Windows/macOS build.
-  Next spike increment should cover magnet/torrent metadata + proxy + limits, and compare behavior
-  against `tests/download_e2e.rs` scenarios.
+### Extended spike (`examples/gosh_spike_extra.rs`, commit `463af41`, 2026-12-28)
+
+- **Built-in `SqliteStorage`** (`EngineConfig::database_path`, default `storage` feature): PASS after
+  rusqlite 0.43 alignment — download completes, `verify(id)` reports valid, restart restores the
+  task as `Completed` from SQLite. `FileStorage` still used elsewhere; custom `Storage` adapter not
+  tested.
+- **Global HTTP proxy**: PASS — minimal local HTTP proxy (absolute-URI requests) configured via
+  `HttpConfig::proxy_url` received all requests (5 hits) for an `upstream.invalid` URL and the
+  downloaded bytes + checksum matched. Per-task proxy remains unsupported.
+- **Per-download speed limit**: PASS — 512 KiB at 256 KiB/s took ~1.02s, matching the limiter's
+  debt-based bucket with a 1-second initial burst (`burst_for(rate) = max(rate, 8 KiB)`). Limits
+  below ~1s transfers can therefore finish within the burst; UI/expectations must account for it.
+- **Multi-file torrent via BEP 19 WebSeed**: PASS — 2-file torrent (2.5 MiB + 1.5 MiB) with pieces
+  spanning the file boundary downloaded via `<url>/<name>/<path>` requests; both files byte-exact;
+  `status.torrent_info.files` exposes `index/path/size/selected/completed`.
+- **Torrent `selected_files`**: PASS — selecting only index 1 wrote `b.bin` only and skipped `a.bin`
+  entirely (0-based indices; verify 1-based→0-based conversion against aria2's `select-file`).
+- **Still not covered**: magnet metadata fetch / real DHT-PEX swarm interoperability, TLS/HTTPS
+  custom CA, `set_config` runtime limit/schedule changes, `repair` after corruption, `open_reader`,
+  Windows/macOS runtime behavior, and whether hooks exist for aria2-specific flows. Also
+  `TorrentStatusInfo` exposes only files/piece length/piece count/private — **no piece bitfield and
+  no tracker/announce status**, so `piece_map.rs` / tracker rows in details UI cannot be preserved
+  as-is.
 
 ## Staged plan
 
