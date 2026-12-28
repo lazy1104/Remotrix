@@ -383,7 +383,6 @@ pub struct Remotrix {
     pub(crate) settings_ui: SettingsUiState,
     pub(crate) ctx_menu: Option<CtxMenuState>,
     pub(crate) ctx_open: Option<(CtxTarget, iced::Point)>,
-    pub(crate) last_cursor: iced::Point,
     pub(crate) input_cursors: CtxMirrors,
     pub(crate) global_speed: Option<(u64, u64)>,
     pub(crate) toasts: ToastManager,
@@ -550,7 +549,6 @@ pub fn init() -> (Remotrix, Task<Message>) {
         settings_ui,
         ctx_menu: None,
         ctx_open: None,
-        last_cursor: iced::Point::ORIGIN,
         input_cursors: init_ctx_mirrors(),
         global_speed: None,
         toasts: ToastManager::new(),
@@ -803,6 +801,7 @@ pub(crate) fn apply_settings(state: &mut Remotrix) -> bool {
         );
     }
     crate::config::install::apply_url_scheme_registration(&state.settings.url_schemes);
+    crate::extension_api::update_runtime_settings(&state.settings);
     state.applied_settings = state.settings.clone();
     state.settings_dirty = false;
     sync_sleep_block(state);
@@ -1268,44 +1267,81 @@ pub(crate) fn is_background_busy(state: &Remotrix) -> bool {
     if state.engine_ui.aria2_fetch_error.is_some() {
         return false;
     }
-    let mut active: Vec<&'static str> = Vec::new();
-    if state.engine_ui.update_check_in_flight {
-        active.push("update_check_in_flight");
-    }
-    if state.engine_ui.aria2_downloading {
-        active.push("aria2_downloading");
-    }
-    if state.app_update_in_flight {
-        active.push("app_update_in_flight");
-    }
-    if state.restart.engine_restart_in_progress {
-        active.push("engine_restart_in_progress");
-    }
-    if state.settings_ui.syncing_trackers {
-        active.push("syncing_trackers");
-    }
-    if state.settings_ui.syncing_bootstrap {
-        active.push("syncing_bootstrap");
-    }
-    if let Some((stage, _)) = state.engine_ui.aria2_status.as_ref() {
-        if stage != "ready" {
+    let aria2_status_busy = state
+        .engine_ui
+        .aria2_status
+        .as_ref()
+        .is_some_and(|(stage, _)| stage != "ready");
+    let busy = state.engine_ui.update_check_in_flight
+        || state.engine_ui.aria2_downloading
+        || state.app_update_in_flight
+        || state.restart.engine_restart_in_progress
+        || state.settings_ui.syncing_trackers
+        || state.settings_ui.syncing_bootstrap
+        || aria2_status_busy;
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        let mut active: Vec<&'static str> = Vec::new();
+        if state.engine_ui.update_check_in_flight {
+            active.push("update_check_in_flight");
+        }
+        if state.engine_ui.aria2_downloading {
+            active.push("aria2_downloading");
+        }
+        if state.app_update_in_flight {
+            active.push("app_update_in_flight");
+        }
+        if state.restart.engine_restart_in_progress {
+            active.push("engine_restart_in_progress");
+        }
+        if state.settings_ui.syncing_trackers {
+            active.push("syncing_trackers");
+        }
+        if state.settings_ui.syncing_bootstrap {
+            active.push("syncing_bootstrap");
+        }
+        if aria2_status_busy {
             active.push("aria2_status");
         }
-    }
-    let busy = !active.is_empty();
-    let active_str = active.join(",");
-    let cache = LAST_BUSY_TERMS.get_or_init(|| Mutex::new(Some(String::new())));
-    let mut last = cache.lock().expect("busy log mutex poisoned");
-    let changed = last.as_deref() != Some(active_str.as_str());
-    if changed {
-        if busy {
-            tracing::debug!(terms = %active_str, "is_background_busy: true");
-        } else {
-            tracing::debug!("is_background_busy: false");
+        let active_str = active.join(",");
+        let cache = LAST_BUSY_TERMS.get_or_init(|| Mutex::new(Some(String::new())));
+        let mut last = cache.lock().expect("busy log mutex poisoned");
+        let changed = last.as_deref() != Some(active_str.as_str());
+        if changed {
+            if busy {
+                tracing::debug!(terms = %active_str, "is_background_busy: true");
+            } else {
+                tracing::debug!("is_background_busy: false");
+            }
         }
+        *last = Some(active_str);
     }
-    *last = Some(active_str);
     busy
+}
+
+static LAST_CURSOR: Mutex<iced::Point> = Mutex::new(iced::Point { x: 0.0, y: 0.0 });
+
+fn handle_cursor_event(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            if let Ok(mut last) = LAST_CURSOR.lock() {
+                *last = position;
+            }
+            None
+        }
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            ..
+        }) => Some(Message::CtxClose),
+        _ => None,
+    }
+}
+
+pub(crate) fn cursor_position() -> iced::Point {
+    *LAST_CURSOR.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 static LAST_BUSY_TERMS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -1495,16 +1531,7 @@ pub fn subscription(state: &Remotrix) -> Subscription<Message> {
         _ => None,
     });
 
-    let ctx_cursor = iced::event::listen_with(|event, _status, _window| match event {
-        iced::event::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            Some(Message::CursorMoved(position))
-        }
-        iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-            ..
-        }) => Some(Message::CtxClose),
-        _ => None,
-    });
+    let ctx_cursor = iced::event::listen_with(handle_cursor_event);
 
     let files = iced::event::listen_with(|event, _status, _window| match event {
         iced::event::Event::Window(iced::window::Event::FileHovered(_path)) => {
@@ -1616,8 +1643,11 @@ pub fn subscription(state: &Remotrix) -> Subscription<Message> {
         Subscription::none()
     };
 
-    let speed_limit_tick =
-        iced::time::every(Duration::from_millis(100)).map(|_| Message::SpeedLimitDebounceTick);
+    let speed_limit_tick = if !state.speed_limit_pending_deadlines.is_empty() {
+        iced::time::every(Duration::from_millis(100)).map(|_| Message::SpeedLimitDebounceTick)
+    } else {
+        Subscription::none()
+    };
 
     Subscription::batch(vec![
         engine,

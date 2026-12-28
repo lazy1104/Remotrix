@@ -1015,15 +1015,32 @@ async fn probe_parallel(client: &reqwest::Client, urls: &[String]) -> Vec<Conten
 /// per-request timeout so a stuck server can't stall the watcher. With
 /// HEAD-and-fallback-GET both at 5 s the worst-case per URL is ~10 s,
 /// matching the original "≤10 s per clipboard batch" budget.
+static PROBE_CLIENT_CACHE: std::sync::Mutex<Option<(Option<String>, String, reqwest::Client)>> =
+    std::sync::Mutex::new(None);
+
 fn build_probe_client(proxy: Option<&str>, user_agent: &str) -> Result<reqwest::Client, String> {
-    crate::config::apply_proxy(
+    {
+        let cache = PROBE_CLIENT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_proxy, cached_ua, client)) = cache.as_ref() {
+            if cached_proxy.as_deref() == proxy && cached_ua == user_agent {
+                return Ok(client.clone());
+            }
+        }
+    }
+    let client = crate::config::apply_proxy(
         reqwest::Client::builder()
             .user_agent(user_agent)
             .timeout(Duration::from_secs(5)),
         proxy,
     )?
     .build()
-    .map_err(|e| format!("build probe client: {e}"))
+    .map_err(|e| format!("build probe client: {e}"))?;
+    *PROBE_CLIENT_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((
+        proxy.map(str::to_string),
+        user_agent.to_string(),
+        client.clone(),
+    ));
+    Ok(client)
 }
 
 /// Apply the user's [`WebpageFilterMode`] to a parsed clipboard payload,
@@ -1670,5 +1687,12 @@ mod tests {
             ClipboardPayload::Urls(urls) => assert_eq!(urls.len(), 2),
             _ => panic!("expected Urls"),
         }
+    }
+
+    #[test]
+    fn build_probe_client_reuses_matching_cache_entry() {
+        let _first = build_probe_client(None, "remotrix-cache-test").unwrap();
+        let _second = build_probe_client(None, "remotrix-cache-test").unwrap();
+        assert!(build_probe_client(Some("://bad-proxy"), "remotrix-cache-test").is_err());
     }
 }

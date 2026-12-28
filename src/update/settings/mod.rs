@@ -535,7 +535,7 @@ pub(crate) fn handle(state: &mut Remotrix, msg: SettingsMsg) -> Task<Message> {
                     crate::ui::components::color_picker::CustomColorPickerUi::seed_from(
                         &state.settings.theme_color,
                     );
-                state.custom_color_anchor = state.last_cursor;
+                state.custom_color_anchor = crate::app::cursor_position();
                 state.custom_color_picker_open = true;
             }
             Task::none()

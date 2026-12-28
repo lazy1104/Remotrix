@@ -98,7 +98,6 @@ pub enum Message {
     CtxCopy(String),
     CtxPaste(CtxTarget, String),
     CtxClose,
-    CursorMoved(iced::Point),
     OpenLink(String),
     #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     OpenFile(PathBuf),

@@ -48,8 +48,43 @@ struct Shared {
     extension_msg_tx: tokio::sync::mpsc::UnboundedSender<Message>,
 }
 
+#[derive(Clone, Default)]
+struct RuntimeSettings {
+    secret: String,
+    auto_submit: bool,
+    download_dir: PathBuf,
+    split: u16,
+    register_remotrix: bool,
+}
+
+impl RuntimeSettings {
+    fn from_settings(settings: &crate::config::Settings) -> Self {
+        Self {
+            secret: settings.extension.secret.clone(),
+            auto_submit: settings.extension.auto_submit,
+            download_dir: settings.download_dir.clone(),
+            split: settings.split,
+            register_remotrix: settings.url_schemes.register_remotrix,
+        }
+    }
+}
+
+static RUNTIME_SETTINGS: Mutex<Option<RuntimeSettings>> = Mutex::new(None);
 static SHARED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 static TASK: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+
+pub fn update_runtime_settings(settings: &crate::config::Settings) {
+    *RUNTIME_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(RuntimeSettings::from_settings(settings));
+}
+
+fn runtime_settings() -> RuntimeSettings {
+    RUNTIME_SETTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +214,7 @@ pub fn spawn_server(
         settings.extension.secret = generate_secret();
         crate::config::save(&settings);
     }
+    update_runtime_settings(&settings);
     let port = settings
         .extension
         .port
@@ -241,20 +277,34 @@ fn extension_origin(
     }
 }
 
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn is_authorized(req: &Request, secret: &str) -> bool {
     if secret.is_empty() {
         return false;
     }
-    let expected = format!("Bearer {secret}");
-    req.headers()
+    let Some(token) = req
+        .headers()
         .get("authorization")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v == expected)
-        .unwrap_or(false)
+        .and_then(|v| v.strip_prefix("Bearer "))
+    else {
+        return false;
+    };
+    ct_eq(token.as_bytes(), secret.as_bytes())
 }
 
 fn authorized(req: &Request) -> bool {
-    is_authorized(req, &crate::config::load().extension.secret)
+    is_authorized(req, &runtime_settings().secret)
 }
 
 fn deny(res: &mut Response) {
@@ -270,11 +320,11 @@ async fn ping(req: &mut Request, res: &mut Response) {
         deny(res);
         return;
     }
-    let settings = crate::config::load();
+    let settings = runtime_settings();
     res.render(Json(serde_json::json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
-        "remotrixProtocol": settings.url_schemes.register_remotrix,
+        "remotrixProtocol": settings.register_remotrix,
     })));
 }
 
@@ -381,8 +431,8 @@ async fn add(req: &mut Request, res: &mut Response) {
         return;
     }
 
-    let settings = crate::config::load();
-    if !settings.extension.auto_submit {
+    let settings = runtime_settings();
+    if !settings.auto_submit {
         if let Some(shared) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             if let Some(on_dialog) = shared.on_dialog.as_ref() {
                 on_dialog(ExternalDownload::from_request(&body));
@@ -481,6 +531,17 @@ mod tests {
         assert!(is_authorized(&request_with_auth("s3cret"), "s3cret"));
         assert!(!is_authorized(&request_with_auth("wrong"), "s3cret"));
         assert!(!is_authorized(&request_with_auth(""), "s3cret"));
+    }
+
+    #[test]
+    fn auth_rejects_malformed_header_and_compares_constant_time() {
+        let mut req = Request::default();
+        req.headers_mut()
+            .insert("authorization", HeaderValue::from_static("Basic s3cret"));
+        assert!(!is_authorized(&req, "s3cret"));
+        assert!(ct_eq(b"same", b"same"));
+        assert!(!ct_eq(b"same", b"diff"));
+        assert!(!ct_eq(b"short", b"longer"));
     }
 
     #[test]

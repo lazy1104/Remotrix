@@ -26,7 +26,8 @@ pub(crate) fn dispatch(state: &mut Remotrix, message: Message) -> Task<Message> 
         Message::Shutdown(msg) => misc::handle_shutdown(state, msg),
         Message::CopyText(s) => crate::app::copy_to_clipboard(state, s),
         Message::CtxOpen(target) => {
-            state.ctx_open = Some((target, state.last_cursor));
+            let position = crate::app::cursor_position();
+            state.ctx_open = Some((target, position));
             iced::clipboard::read().map(Message::CtxClipboardRead)
         }
         Message::CtxClipboardRead(text) => {
@@ -53,10 +54,6 @@ pub(crate) fn dispatch(state: &mut Remotrix, message: Message) -> Task<Message> 
             state.ctx_menu = None;
             state.ctx_open = None;
             Task::done(crate::app::ctx_paste_message(state, target, text))
-        }
-        Message::CursorMoved(pos) => {
-            state.last_cursor = pos;
-            Task::none()
         }
         Message::OpenLink(url) => {
             let scheme = url.split(':').next().unwrap_or_default();

@@ -1092,7 +1092,18 @@ fn migrate_legacy_silent_update_scope(path: &std::path::Path, raw: &str) -> bool
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(path, serialized).is_ok()
+    write_atomic(path, &serialized).is_ok()
+}
+
+fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)
 }
 
 /// Atomically persist `settings` to disk.
@@ -1106,10 +1117,7 @@ pub fn save(settings: &Settings) {
         return;
     };
     if let Ok(json) = serde_json::to_string_pretty(settings) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = write_atomic(&path, &json);
     }
 }
 
@@ -1414,5 +1422,20 @@ mod tests {
         assert!(!SilentUpdateScope::Engine.covers("remotrix"));
         assert!(SilentUpdateScope::Both.covers("aria2-next"));
         assert!(SilentUpdateScope::Both.covers("remotrix"));
+    }
+
+    #[test]
+    fn write_atomic_round_trips_and_restricts_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        write_atomic(&path, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        assert!(!path.with_extension("json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 }
