@@ -76,6 +76,17 @@ jobs:
       - name: Build release binary
         run: cargo build --profile dist --locked
 
+      - name: Pre-seed cargo-packager AppImage tools with 0755
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl -fsSL "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64" -o "$tools/AppRun-x86_64"
+          curl -fsSL "https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage" -o "$tools/linuxdeploy-x86_64.AppImage"
+          curl -fsSL "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage" -o "$tools/linuxdeploy-plugin-appimage.AppImage"
+          chmod 0755 "$tools/AppRun-x86_64" "$tools/linuxdeploy-x86_64.AppImage" "$tools/linuxdeploy-plugin-appimage.AppImage"
+
       - name: Package installers
         run: cargo packager --release --config packager.toml --formats ${{ matrix.formats }}
 

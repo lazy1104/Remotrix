@@ -87,6 +87,10 @@ may include breaking changes until `1.0.0`).
   `python3 -c "from PIL import Image; Image.open('assets/icon.png').convert('RGBA').save('assets/icon.ico', format='ICO', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"`.
 - CI: `.github/workflows/release.yml` builds Linux (deb+appimage) and Windows (nsis) natively and uploads
   artifacts; on tag push it attaches installers to a GitHub Release. Requires a git remote to run.
+- `cargo-packager 0.11.8` downloads its AppImage helper tools with mode `0764`; newer `appimagetool`
+  rejects `AppRun` because group/others lack execute bit. `release.yml` pre-seeds
+  `~/.cache/.cargo-packager/AppImage/{AppRun-x86_64,linuxdeploy-x86_64.AppImage,linuxdeploy-plugin-appimage.AppImage}`
+  with `0755` before calling `cargo packager`; keep that workaround until the crate fixes permissions.
 - All runtime assets are compile-time embedded — packages ship only the binary. aria2-next is NOT bundled
   (fetched at runtime).
 - The app also installs a per-user `.desktop` at runtime (`src/config/install.rs::install_desktop_file()`); a
