@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0-beta.7] - 2026-12-28
+
 ### Changed
 
 - 降低空闲时的资源占用：不再每 100 毫秒唤醒一次界面，鼠标移动也不再触发整页重绘；剪贴板识别会复用 HTTP 客户端连接，减少重复握手开销。
