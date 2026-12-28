@@ -82,10 +82,12 @@ releases in the previous four months, 933 stars, GPL-2.0-or-later. Current Remot
 
 ## Engine dependency decision: keep or replace `aria2-next`?
 
-> **Update 2026-12-28**: a pure-Rust embedded candidate, `gosh-dl` (MIT crate, `0.7.0`), has been
-> evaluated and a staged migration plan recorded in [`09-engine-gosh-dl.md`](09-engine-gosh-dl.md).
-> Key product input: ED2K and Metalink have never been used, so dropping them is acceptable.
-> Status: plan/spike candidate only, not an implemented switch; `aria2-next` remains the default.
+> **Update 2026-12-28**: a pure-Rust embedded candidate, `gosh-dl` (MIT crate, `0.7.0`), was
+> evaluated and a spike + migration prototype built on `spike/gosh-dl` / `feat/engine-gosh-dl`
+> (unmerged). **Decision after review: keep the `aria2-next` sidecar for now** — independent engine
+> updates avoid re-packaging/re-releasing the app; ED2K/Metalink were unused but not required to
+> drop. See [`09-engine-gosh-dl.md`](09-engine-gosh-dl.md); revisit only if the existing triggers
+> below fire.
 
 **Recommendation: keep the sidecar; do NOT implement a separate Rust download engine now.**
 Instead, harden the boundary (P0-2..P0-6) and pin a tested upstream version range.

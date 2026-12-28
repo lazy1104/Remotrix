@@ -1,8 +1,12 @@
 # Remotrix — Candidate Engine: Embedded `gosh-dl`
 
-Plan / evaluation note, recorded 2026-12-28. **Direction (user-confirmed 2026-12-28): the next
-release targets a direct switch to `gosh-dl`** (ED2K/Metalink drops accepted). Production
-implementation is not started; spike work lives on branch `spike/gosh-dl`.
+Plan / evaluation note, recorded 2026-12-28. **Status update (same day): on hold — keep the
+`aria2-next` sidecar.** After seeing the spike results, the user reconsidered because a sidecar can
+update the engine independently of the app package/release: shipping a new `aria2-next` does not
+require rebuilding/re-packaging Remotrix. The `gosh-dl` spike and migration prototype remain on
+`spike/gosh-dl` and `feat/engine-gosh-dl` (unmerged) for possible future reuse; `main` stays on the
+sidecar engine. The dependency upgrades (`rusqlite 0.43`, `rfd 0.18`, etc.) on `main` are independent
+and stay.
 Companion to `docs/todo.md` §"Engine dependency decision: keep or replace `aria2-next`?".
 
 ---
