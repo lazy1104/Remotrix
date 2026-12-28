@@ -1,5 +1,31 @@
 use super::*;
 
+async fn fetch_task_headers(client: &Client, gid: &str) -> Result<Vec<String>, String> {
+    let result = timeout(
+        RPC_TIMEOUT,
+        client.call_and_wait::<serde_json::Value>(
+            "getOption",
+            vec![serde_json::Value::String(gid.to_string())],
+        ),
+    )
+    .await;
+    let map = match result {
+        Ok(Ok(map)) => map,
+        Ok(Err(e)) => return Err(format!("getOption: {e}")),
+        Err(_) => return Err("getOption timed out".to_string()),
+    };
+    Ok(map
+        .get("header")
+        .and_then(|value| value.as_array())
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 pub(crate) async fn handle_client_cmd(
     client: &Client,
     capabilities: &EngineCapabilities,
@@ -285,8 +311,16 @@ pub(crate) async fn handle_client_cmd(
         }
         EngineCmd::ChangeTaskAdvanced { gid, advanced } => {
             tracing::info!(?gid, "change task advanced options");
+            let current_headers = match fetch_task_headers(client, &gid).await {
+                Ok(headers) => headers,
+                Err(e) => {
+                    tracing::warn!(?gid, error = %e, "getOption before changeOption failed");
+                    let _ = event_tx.send(EngineEvent::TaskAdvancedApplyFailed { gid });
+                    return Ok(());
+                }
+            };
             let mut options = TaskOptions::default();
-            advanced.apply_change(&mut options);
+            advanced.apply_change(&mut options, &current_headers);
             let params = match serde_json::to_value(options) {
                 Ok(v) => vec![serde_json::Value::String(gid.clone()), v],
                 Err(e) => {
@@ -295,19 +329,25 @@ pub(crate) async fn handle_client_cmd(
                     return Ok(());
                 }
             };
-            match client
-                .call_and_wait::<serde_json::Value>("changeOption", params)
-                .await
+            match timeout(
+                RPC_TIMEOUT,
+                client.call_and_wait::<serde_json::Value>("changeOption", params),
+            )
+            .await
             {
-                Ok(_) => {
+                Ok(Ok(_)) => {
                     let _ = client.save_session().await;
                     let _ = event_tx.send(EngineEvent::TaskAdvancedApplied {
                         gid,
                         options: advanced,
                     });
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     tracing::warn!(?gid, error = ?e, "changeOption advanced failed");
+                    let _ = event_tx.send(EngineEvent::TaskAdvancedApplyFailed { gid });
+                }
+                Err(_) => {
+                    tracing::warn!(?gid, "changeOption advanced timed out");
                     let _ = event_tx.send(EngineEvent::TaskAdvancedApplyFailed { gid });
                 }
             }

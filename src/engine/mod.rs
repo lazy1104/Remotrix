@@ -648,12 +648,13 @@ mod tests {
     }
 
     #[test]
-    fn cookie_from_get_option_takes_first_cookie_entry() {
+    fn cookie_from_get_option_joins_all_cookie_entries() {
         let value = value_with_header(vec![
             serde_json::Value::String("Cookie: first=1".to_string()),
+            serde_json::Value::String("X-Foo: bar".to_string()),
             serde_json::Value::String("Cookie: second=2".to_string()),
         ]);
-        assert_eq!(cookie_from_get_option(&value), "first=1");
+        assert_eq!(cookie_from_get_option(&value), "first=1; second=2");
     }
 
     #[test]

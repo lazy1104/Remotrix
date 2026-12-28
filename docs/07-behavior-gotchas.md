@@ -525,3 +525,14 @@ the tray so the full view is rendered again.
 Note: this reduces hidden CPU and some widget-cache memory, but Iced/WGPU still keeps the hidden
 window surface/renderer/device alive; a real background memory drop would require closing/recreating
 the window or choosing a lighter renderer.
+
+## Advanced-option edits merge Cookie without dropping other headers
+Saving the details panel's Advanced tab (`EngineCmd::ChangeTaskAdvanced` in
+`src/engine/commands.rs`) first calls `getOption` to read the task's current `header` array, then
+`TaskAdvancedOptions::apply_change` removes every `Cookie:` entry (case-insensitive) and appends
+one fresh `Cookie: <value>` when the field is non-empty. Non-Cookie entries (e.g. browser-extension
+`requestHeaders`) are preserved verbatim, and the `header` key is always sent in `changeOption` —
+including as an empty array when Cookie is cleared — otherwise aria2 would keep the old header.
+`cookie_from_get_option` joins all `Cookie:` entries (with `; `) instead of returning only the
+first line. Do not go back to sending only a Cookie header from `apply_change`; that wipes
+extension headers and cannot clear a cookie.

@@ -21,11 +21,36 @@ pub(crate) fn is_safe_out(s: &str) -> bool {
         && !s.bytes().any(|b| b.is_ascii_control())
 }
 
-fn push_cookie_header(opts: &mut TaskOptions, value: &str) {
+fn cookie_header_entry(value: &str) -> Option<String> {
+    let value = value.trim();
     if value.is_empty() || cookie_value_has_control_chars(value) {
-        return;
+        return None;
     }
-    let entry = format!("Cookie: {value}");
+    Some(format!("Cookie: {value}"))
+}
+
+fn is_cookie_header(entry: &str) -> bool {
+    entry
+        .split_once(':')
+        .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("cookie"))
+}
+
+fn merge_cookie_header(current_headers: &[String], cookie: &str) -> Vec<String> {
+    let mut merged: Vec<String> = current_headers
+        .iter()
+        .filter(|entry| !is_cookie_header(entry))
+        .cloned()
+        .collect();
+    if let Some(entry) = cookie_header_entry(cookie) {
+        merged.push(entry);
+    }
+    merged
+}
+
+fn push_cookie_header(opts: &mut TaskOptions, value: &str) {
+    let Some(entry) = cookie_header_entry(value) else {
+        return;
+    };
     match opts.header.as_mut() {
         Some(headers) => {
             if !headers.iter().any(|h| h == &entry) {
@@ -93,9 +118,12 @@ impl TaskAdvancedOptions {
     ///
     /// Unlike [`Self::apply`], every field is rewritten — including clearing
     /// previously-set headers by overwriting them with the empty string and
-    /// resetting `all_proxy` to its default. Use when re-issuing an aria2
-    /// task with a fresh option bag.
-    pub fn apply_change(&self, opts: &mut TaskOptions) {
+    /// resetting `all_proxy` to its default. `current_headers` is the task's
+    /// current aria2 `header` array from `getOption`; non-Cookie entries (for
+    /// example browser-extension `requestHeaders`) are preserved while any
+    /// old `Cookie:` entries are replaced by `self.cookie` (or removed when it
+    /// is empty). The `header` key is always written so clearing works.
+    pub fn apply_change(&self, opts: &mut TaskOptions, current_headers: &[String]) {
         if !self.out.is_empty() {
             opts.out = Some(self.out.clone());
         }
@@ -109,7 +137,7 @@ impl TaskAdvancedOptions {
             opts.extra_options
                 .insert(key.to_string(), serde_json::Value::String(value.clone()));
         }
-        push_cookie_header(opts, &self.cookie);
+        opts.header = Some(merge_cookie_header(current_headers, &self.cookie));
         opts.all_proxy = Some(
             crate::config::all_proxy_url(
                 &self.proxy_server,
@@ -777,7 +805,7 @@ mod tests {
             serde_json::Value::String("old".to_string()),
         );
         let adv = TaskAdvancedOptions::default();
-        adv.apply_change(&mut opts);
+        adv.apply_change(&mut opts, &[]);
         assert_eq!(
             opts.extra_options
                 .get("user-agent")
@@ -842,21 +870,36 @@ mod tests {
             cookie: "session=abc".to_string(),
             ..Default::default()
         };
-        adv.apply_change(&mut opts);
+        adv.apply_change(&mut opts, &["X-Keep: 1".to_string()]);
         assert!(opts.extra_options.get("cookie").is_none());
         assert_eq!(
             opts.header.as_deref(),
-            Some(&["Cookie: session=abc".to_string()][..])
+            Some(&["X-Keep: 1".to_string(), "Cookie: session=abc".to_string()][..])
         );
     }
 
     #[test]
-    fn advanced_options_apply_change_empty_cookie_leaves_header_none() {
+    fn advanced_options_apply_change_clears_cookie_and_preserves_other_headers() {
         let mut opts = TaskOptions::default();
         let adv = TaskAdvancedOptions::default();
-        adv.apply_change(&mut opts);
-        assert!(opts.header.is_none());
+        adv.apply_change(
+            &mut opts,
+            &[
+                "Cookie: old=1".to_string(),
+                "X-Keep: 1".to_string(),
+                "cookie: old=2".to_string(),
+            ],
+        );
+        assert_eq!(opts.header.as_deref(), Some(&["X-Keep: 1".to_string()][..]));
         assert!(opts.extra_options.get("cookie").is_none());
+    }
+
+    #[test]
+    fn advanced_options_apply_change_empty_headers_clears_header_array() {
+        let mut opts = TaskOptions::default();
+        let adv = TaskAdvancedOptions::default();
+        adv.apply_change(&mut opts, &[]);
+        assert_eq!(opts.header.as_deref(), Some(&[][..]));
     }
 
     #[test]

@@ -228,14 +228,18 @@ pub(crate) fn cookie_from_get_option(value: &serde_json::Value) -> String {
     let Some(serde_json::Value::Array(headers)) = map.get("header") else {
         return String::new();
     };
+    let mut cookies = Vec::new();
     for entry in headers {
         if let serde_json::Value::String(s) = entry {
             if let Some(rest) = strip_cookie_header(s) {
-                return rest.to_string();
+                let rest = rest.trim();
+                if !rest.is_empty() {
+                    cookies.push(rest.to_string());
+                }
             }
         }
     }
-    String::new()
+    cookies.join("; ")
 }
 
 pub(crate) fn strip_cookie_header(entry: &str) -> Option<&str> {

@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 修复 aria2-next 3.x 下「仅获取 BT 元数据」模式会静默下载完整种子内容的问题：按引擎版本切换策略，旧版继续使用 `bt-metadata-only` / `bt-save-metadata`，3.x 改用 `pause-metadata` 让内容下载保持暂停；并补充对应单测。
 - 移除 aria2-next 3.x 已不支持的 FTP 链接识别与浏览器接管协议放行：剪贴板不再识别 `ftp://`，扩展 API 拒绝 FTP URL，设置页移除 FTP 链接类型选项，旧配置中的该字段会被安全忽略。
 - 恢复 ED2K 搜索界面并修正与 aria2-next 3.x 的 `ed2kSearch` 选项契约：只发送搜索参数（`fileType` / `minSourceCount` / `timeout` 等白名单字段），超时同时用于 RPC 与轮询截止；bootstrap 服务器/节点列表继续通过引擎启动参数传入，不再注入搜索 RPC。
+- 修复详情面板编辑高级选项时丢失浏览器扩展自定义请求头、且清空 Cookie 无法真正移除旧 Cookie 的问题：保存前读取当前 header 列表，仅替换其中的 Cookie 条目并保留其余 headers；清空 Cookie 会发送空 header 数组，回读时合并所有 Cookie 行。
+- 清理与真实行为不一致或无引用的界面文案：修正扩展密钥提示（留空不会关闭鉴权，而是自动生成并持久化），移除过期的「应用自动更新暂不可用」等未使用文案。
 
 ## [0.6.0-beta.7] - 2026-12-28
 

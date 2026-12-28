@@ -13,8 +13,6 @@ Status legend: **MISSING** = not implemented · **HIDDEN** = implemented but unr
 
 | # | Status | Item | Evidence / action |
 |---|---|---|---|
-| P0-5 | **BUG** | Cookie / header editing in details panel is lossy. `push_cookie_header` returns when cookie is empty, so clearing Cookie never removes the `Cookie:` header in aria2; `changeOption` with `header` can wipe browser-extension `requestHeaders`; `cookie_from_get_option` reads only the first `Cookie:` line. | `src/core/task.rs` (`push_cookie_header`); `src/engine/ops.rs` (`cookie_from_get_option`) and `src/engine/commands.rs`. Design a header-array merge/remove policy. |
-| P0-7 | **BROKEN** | Docs/FTL claims inconsistent with the code: `extension-setup-hint` tells users to leave the secret empty to disable auth while all endpoints require Bearer; `app-update-unavailable` contradicts app self-update; ~11 FTL keys have no source references. | `i18n/locales/{zh-CN,en}/main.ftl`; `src/integration/extension_api.rs`; remaining FTL/trigger cleanup. |
 | P0-8 | **UNTESTED** | Live download regression suite is not wired into CI and skips silently without `ARIA2_BIN`; 6 e2e tests are `#[ignore]`d (session replay, `/hang` timeout, graceful partial restart, 3 BT seeder/announce tests). | `docs/08-testing.md:15-26`; `tests/download_e2e.rs:425,702,894,1273,1330,1419`; `.github/workflows/release.yml`. Add a CI job with a pinned `aria2-next` version and resolve the 6 ignores (some need upstream `--state-dir=<temp>` / session-replay fixes). |
 
 ### aria2-next 3.x compatibility snapshot (checked 2026-12-26)
