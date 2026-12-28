@@ -1,14 +1,15 @@
-//! Local BitTorrent tracker + seeder fixture for the e2e tests.
+//! Self-contained BitTorrent tracker + seeder fixture for the e2e tests.
 //!
-//! `BtSeeder` boots a Python tracker (`testdata/local_tracker.py`) on a
-//! free TCP port and then spawns an `aria2-next` process pointing at
-//! `testdata/media_pack.torrent`. The seeder uses the same argument set
-//! as `testdata/seed.sh:40-48`:
+//! `BtSeeder` generates a small deterministic `media_pack/` tree and
+//! `.torrent` in a temp dir (nothing from the ignored `testdata/` folder
+//! is required), serves an in-process HTTP tracker on a free local port,
+//! and spawns an `aria2-next` seeder pointing at the generated torrent:
 //!
 //! ```text
+//! --state-dir=<temp>
 //! --listen-port=<seeder_port>
-//! --seed-ratio=0.0
 //! --bt-tracker=http://127.0.0.1:<tracker_port>/announce
+//! --seed-ratio=0.0
 //! --enable-dht=false
 //! --bt-enable-lpd=false
 //! --enable-peer-exchange=false
@@ -16,146 +17,338 @@
 //! media_pack.torrent
 //! ```
 //!
-//! The `BtSeeder::start` call blocks until the seeder reports
-//! `"Verification finished successfully"` on stdout, which is the
-//! earliest signal the metadata has been checked and the seeder is
-//! ready to serve. `BtSeeder::Drop` kills both children via
-//! `tokio::process::Child::start_kill`.
-//!
-//! Also exposes [`magnet_for_torrent`] — a small helper that reads
-//! `testdata/media_pack.torrent`, computes the BitTorrent v1 info hash
-//! (SHA1 of the raw bencoded `info` dict) and returns a magnet URI
-//! pointing at the local tracker. Test 12 uses this to construct a
-//! magnet download.
+//! The tracker omits the requesting peer from its compact peer list: with
+//! both peers on 127.0.0.1, returning the caller to itself makes
+//! libtorrent stick to the self-connection and never dial the seeder.
+//! `BtSeeder::start` blocks until the seeder reaches 100% (verification
+//! done, now seeding). [`magnet_for_torrent`] computes the v1 info hash
+//! from the same torrent for the metadata-only magnet test.
 
-unsafe fn wipe_global_aria2_state_for_seeder() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let home = std::path::PathBuf::from(home);
-    for rel in [".local/state/aria2-next", ".aria2-next"] {
-        let _ = std::fs::remove_dir_all(home.join(rel));
-    }
-    let app_dir = home.join(".local/share/remotrix/aria2");
-    let _ = std::fs::remove_file(app_dir.join("session.txt"));
-    let _ = std::fs::remove_file(app_dir.join("aria2.pid"));
-    if let Ok(dir) = std::fs::read_dir(&app_dir) {
-        for entry in dir.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("torrent") {
-                let _ = std::fs::remove_file(&p);
-            }
-        }
-    }
-}
-
+use std::collections::{HashMap, HashSet};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
 
+use axum::body::Body;
+use axum::extract::{ConnectInfo, RawQuery, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get;
+use axum::Router;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
+use tokio::sync::{oneshot, Mutex};
 
-/// tracker/announce plumbing for the `#[ignore]`d BT tests; see docs/08.
+const PIECE_LENGTH: usize = 16 * 1024;
+const FIXTURE_NAME: &str = "media_pack";
+const FIXTURE_FILES: &[(&str, usize)] = &[
+    ("cover.jpg", 4096),
+    ("docs/guide.pdf", 3072),
+    ("episodes/ep01/ep01.mkv", 20480),
+    ("episodes/ep01/subs/ep01.en.srt", 256),
+    ("readme.txt", 200),
+    ("extras/notes.txt", 128),
+];
+
+type PeerMap = HashMap<Vec<u8>, HashSet<(String, u16)>>;
+
+#[derive(Clone, Default)]
+struct TrackerState {
+    peers: Arc<Mutex<PeerMap>>,
+}
+
+fn percent_decode(input: &str) -> Vec<u8> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                if let (Some(hi), Some(lo)) = (hi, lo) {
+                    out.push(((hi << 4) | lo) as u8);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn query_param(query: &str, name: &str) -> Option<Vec<u8>> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (key == name).then(|| percent_decode(value))
+    })
+}
+
+async fn tracker_announce(
+    State(state): State<TrackerState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let Some(query) = query else {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Body::from("missing query"))
+            .unwrap();
+    };
+    let Some(info_hash) = query_param(&query, "info_hash") else {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Body::from("missing info_hash"))
+            .unwrap();
+    };
+    let Some(port) = query_param(&query, "port")
+        .and_then(|raw| String::from_utf8(raw).ok())
+        .and_then(|raw| raw.parse::<u16>().ok())
+    else {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Body::from("bad port"))
+            .unwrap();
+    };
+    let event = query_param(&query, "event").unwrap_or_default();
+    let peer_ip = addr.ip().to_string();
+    let me = (peer_ip, port);
+    let others: Vec<(String, u16)> = {
+        let mut map = state.peers.lock().await;
+        let peers = map.entry(info_hash).or_default();
+        if event == b"stopped" {
+            peers.remove(&me);
+        } else {
+            peers.insert(me.clone());
+        }
+        let mut others: Vec<(String, u16)> =
+            peers.iter().filter(|peer| **peer != me).cloned().collect();
+        others.sort();
+        others
+    };
+    let mut compact = Vec::with_capacity(others.len() * 6);
+    for (ip, port) in others {
+        if let Ok(ip) = ip.parse::<Ipv4Addr>() {
+            compact.extend_from_slice(&ip.octets());
+            compact.extend_from_slice(&port.to_be_bytes());
+        }
+    }
+    let mut body = format!("d8:intervali2e5:peers{}:", compact.len()).into_bytes();
+    body.extend_from_slice(&compact);
+    body.push(b'e');
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "text/plain")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+struct TrackerHandle {
+    shutdown: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl TrackerHandle {
+    async fn shutdown(mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+        }
+    }
+}
+
+impl Drop for TrackerHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+/// Fixture seeder for the BT e2e tests.
 #[allow(dead_code)]
 pub struct BtSeeder {
     pub tracker_port: u16,
     pub seeder_port: u16,
     pub announce_url: String,
+    pub torrent_path: PathBuf,
     seeder: Child,
-    tracker: Child,
-    /// Root of the workspace where `testdata/` lives — defaults to
-    /// `CARGO_MANIFEST_DIR` (the remotrix crate root).
-    pub workspace_root: PathBuf,
+    tracker: TrackerHandle,
+    _state_dir: tempfile::TempDir,
+    _fixture: tempfile::TempDir,
+}
+
+fn fixture_bytes(seed: u32, len: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9).wrapping_add(1);
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        out.push((state & 0xff) as u8);
+    }
+    out
+}
+
+fn bencode_int(out: &mut Vec<u8>, value: i64) {
+    out.push(b'i');
+    out.extend_from_slice(value.to_string().as_bytes());
+    out.push(b'e');
+}
+
+fn bencode_bytes(out: &mut Vec<u8>, value: &[u8]) {
+    out.extend_from_slice(value.len().to_string().as_bytes());
+    out.push(b':');
+    out.extend_from_slice(value);
+}
+
+fn write_bt_fixture(root: &Path, announce_url: &str) -> Result<PathBuf, String> {
+    let pack_dir = root.join(FIXTURE_NAME);
+    let mut files: Vec<(Vec<Vec<u8>>, Vec<u8>)> = Vec::new();
+    for (index, (rel, len)) in FIXTURE_FILES.iter().enumerate() {
+        let data = fixture_bytes(index as u32 + 1, *len);
+        let path = pack_dir.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create fixture dir {}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, &data)
+            .map_err(|e| format!("write fixture {}: {e}", path.display()))?;
+        let segments = rel
+            .split('/')
+            .map(|segment| segment.as_bytes().to_vec())
+            .collect();
+        files.push((segments, data));
+    }
+
+    let mut all = Vec::new();
+    for (_, data) in &files {
+        all.extend_from_slice(data);
+    }
+    let mut pieces = Vec::new();
+    for chunk in all.chunks(PIECE_LENGTH) {
+        let mut hasher = Sha1::new();
+        hasher.update(chunk);
+        pieces.extend_from_slice(&hasher.finalize());
+    }
+
+    let mut info = vec![b'd'];
+    bencode_bytes(&mut info, b"files");
+    info.push(b'l');
+    for (segments, data) in &files {
+        info.push(b'd');
+        bencode_bytes(&mut info, b"length");
+        bencode_int(&mut info, data.len() as i64);
+        bencode_bytes(&mut info, b"path");
+        info.push(b'l');
+        for segment in segments {
+            bencode_bytes(&mut info, segment);
+        }
+        info.push(b'e');
+        info.push(b'e');
+    }
+    info.push(b'e');
+    bencode_bytes(&mut info, b"name");
+    bencode_bytes(&mut info, FIXTURE_NAME.as_bytes());
+    bencode_bytes(&mut info, b"piece length");
+    bencode_int(&mut info, PIECE_LENGTH as i64);
+    bencode_bytes(&mut info, b"pieces");
+    bencode_bytes(&mut info, &pieces);
+    info.push(b'e');
+
+    let mut torrent = vec![b'd'];
+    bencode_bytes(&mut torrent, b"announce");
+    bencode_bytes(&mut torrent, announce_url.as_bytes());
+    bencode_bytes(&mut torrent, b"announce-list");
+    torrent.push(b'l');
+    torrent.push(b'l');
+    bencode_bytes(&mut torrent, announce_url.as_bytes());
+    torrent.push(b'e');
+    torrent.push(b'e');
+    bencode_bytes(&mut torrent, b"comment");
+    bencode_bytes(&mut torrent, b"Remotrix generated test fixture");
+    bencode_bytes(&mut torrent, b"created by");
+    bencode_bytes(&mut torrent, b"remotrix-e2e");
+    bencode_bytes(&mut torrent, b"creation date");
+    bencode_int(&mut torrent, 1_785_641_721);
+    bencode_bytes(&mut torrent, b"info");
+    torrent.extend_from_slice(&info);
+    torrent.push(b'e');
+
+    let torrent_path = root.join("media_pack.torrent");
+    std::fs::write(&torrent_path, &torrent)
+        .map_err(|e| format!("write {}: {e}", torrent_path.display()))?;
+    Ok(torrent_path)
 }
 
 impl BtSeeder {
-    /// Spawn the tracker + seeder and wait until the seeder finishes
-    /// verifying the media pack. `aria2_bin` is the same binary the
-    /// harness discovered via `common::aria2_bin()`.
-    pub async fn start(aria2_bin: &Path, workspace_root: PathBuf) -> Result<Self, String> {
-        // The torrent file is hard-coded to announce at
-        // `http://127.0.0.1:6969/announce` (see testdata/media_pack.torrent),
-        // so the tracker MUST listen on 6969. A previous plan revision
-        // proposed randomising the port; aria2 supports `--bt-tracker`
-        // overrides via changeGlobalOption, but the engine has no path to
-        // inject it without source changes (which the plan forbids),
-        // so we fix the port and accept the resulting need to coordinate
-        // with anything else listening on 6969.
-        let tracker_port: u16 = 6969;
-        let tracker_listener = TcpListener::bind(("127.0.0.1", tracker_port))
+    /// Start a local tracker and seed the generated `media_pack` torrent.
+    pub async fn start(aria2_bin: &Path) -> Result<Self, String> {
+        let tracker_listener = TcpListener::bind(("127.0.0.1", 0))
             .await
-            .map_err(|e| format!("bind tracker port {tracker_port}: {e}"))?;
-        drop(tracker_listener);
+            .map_err(|e| format!("bind tracker: {e}"))?;
+        let tracker_port = tracker_listener
+            .local_addr()
+            .map_err(|e| format!("tracker local_addr: {e}"))?
+            .port();
+        let announce_url = format!("http://127.0.0.1:{tracker_port}/announce");
+
+        let fixture = tempfile::tempdir().map_err(|e| format!("fixture dir: {e}"))?;
+        let torrent_path = write_bt_fixture(fixture.path(), &announce_url)?;
+
+        let app = Router::new()
+            .route("/announce", get(tracker_announce))
+            .with_state(TrackerState::default());
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let tracker_task = tokio::spawn(async move {
+            let _ = axum::serve(
+                tracker_listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
+            .await;
+        });
+        let tracker = TrackerHandle {
+            shutdown: Some(shutdown_tx),
+            task: Some(tracker_task),
+        };
 
         let seeder_listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| format!("bind seeder port: {e}"))?;
-        let seeder_port = seeder_listener.local_addr().unwrap().port();
+        let seeder_port = seeder_listener
+            .local_addr()
+            .map_err(|e| format!("seeder local_addr: {e}"))?
+            .port();
         drop(seeder_listener);
 
-        let tracker_script = workspace_root.join("testdata").join("local_tracker.py");
-        if !tracker_script.exists() {
-            return Err(format!(
-                "local_tracker.py missing at {}",
-                tracker_script.display()
-            ));
-        }
-        let torrent = workspace_root.join("testdata").join("media_pack.torrent");
-        if !torrent.exists() {
-            return Err(format!(
-                "media_pack.torrent missing at {}",
-                torrent.display()
-            ));
-        }
-        // The torrent's file paths are relative to its parent
-        // directory (`testdata/media_pack/...`), so the seeder
-        // must run with `testdata/` as current_dir — exactly like
-        // seed.sh does.
-        let seeder_cwd = workspace_root.join("testdata");
-
-        // Spawn the tracker. The Python tracker writes a small
-        // announce/debug log to stderr; we point it at a per-test
-        // file so failure investigations can read what the tracker saw.
-        // Also wipe aria2's GLOBAL state dir before spawning the
-        // seeder — the seeder (like the client) doesn't honour a
-        // redirected `$HOME` for its `--state-dir`, so any stale
-        // bitfields from a prior run would corrupt the seeder's
-        // view of the existing media_pack files and prevent it
-        // from announcing properly.
-        unsafe {
-            wipe_global_aria2_state_for_seeder();
-        }
-        let tracker_log_path = std::env::temp_dir().join(format!(
-            "remotrix_e2e_tracker_{tracker_port}_{}.log",
-            std::process::id()
-        ));
-        let tracker_log_file = std::fs::File::create(&tracker_log_path).ok();
-        eprintln!("tracker log: {}", tracker_log_path.display());
-        let mut tracker = Command::new("python3")
-            .arg(&tracker_script)
-            .arg(tracker_port.to_string())
-            .current_dir(&seeder_cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(if let Some(f) = tracker_log_file {
-                Stdio::from(f)
-            } else {
-                Stdio::null()
-            })
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("spawn local_tracker.py: {e}"))?;
-        eprintln!("tracker pid: {}", tracker.id().unwrap());
-
-        // Give the tracker a beat to bind its listener before aria2
-        // announces to it.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        eprintln!("tracker ready, spawning seeder");
+        let state_dir = tempfile::tempdir().map_err(|e| format!("seeder state dir: {e}"))?;
 
         let mut seeder = Command::new(aria2_bin)
+            .arg(format!("--state-dir={}", state_dir.path().display()))
             .arg(format!("--listen-port={seeder_port}"))
+            .arg(format!("--bt-tracker={announce_url}"))
             .arg("--seed-ratio=0.0")
             .arg("--enable-dht=false")
             .arg("--bt-enable-lpd=false")
@@ -166,7 +359,7 @@ impl BtSeeder {
             .arg("--log=-")
             .arg("--log-level=info")
             .arg("media_pack.torrent")
-            .current_dir(&seeder_cwd)
+            .current_dir(fixture.path())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -174,13 +367,6 @@ impl BtSeeder {
             .spawn()
             .map_err(|e| format!("spawn aria2 seeder: {e}"))?;
 
-        // Wait for the seeder to transition from "Downloading"
-        // into "SEED" status (which means the metadata has been
-        // verified and the torrent is now offering itself to the
-        // swarm). aria2-next does not always emit "Verification
-        // finished successfully" depending on whether pieces need
-        // re-checking, so we look for the `SEED(...)` progress
-        // indicator instead. seed.sh relies on the same signal.
         let stdout = seeder
             .stdout
             .take()
@@ -189,19 +375,17 @@ impl BtSeeder {
         let mut reader = BufReader::new(stdout).lines();
         let mut err_reader: Option<tokio::io::Lines<BufReader<tokio::process::ChildStderr>>> =
             stderr.map(|e| BufReader::new(e).lines());
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut ready = false;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 let _ = seeder.start_kill();
-                let _ = tracker.start_kill();
                 return Err("seeder did not reach SEED state in time".into());
             }
             tokio::select! {
                 _ = tokio::time::sleep(remaining) => {
                     let _ = seeder.start_kill();
-                    let _ = tracker.start_kill();
                     return Err("seeder did not reach SEED state in time".into());
                 }
                 line = reader.next_line() => {
@@ -209,15 +393,13 @@ impl BtSeeder {
                         Ok(Some(text)) => {
                             eprintln!("seeder: {text}");
                             tracing::debug!(seeder = %text);
-                            if text.contains("SEED(") {
+                            if text.contains("SEED(") || text.contains("(100%)") {
                                 ready = true;
                                 break;
                             }
                         }
                         Ok(None) => break,
-                        Err(e) => {
-                            return Err(format!("seeder stdout read: {e}"));
-                        }
+                        Err(e) => return Err(format!("seeder stdout read: {e}")),
                     }
                 }
                 line = async {
@@ -235,12 +417,9 @@ impl BtSeeder {
         }
         if !ready {
             let _ = seeder.start_kill();
-            let _ = tracker.start_kill();
             return Err("seeder exited before reaching SEED state".into());
         }
 
-        // Drain the rest of stdout in a background task so the pipe
-        // doesn't fill up and block the seeder.
         tokio::spawn(async move {
             let mut reader = reader;
             while let Ok(Some(_)) = reader.next_line().await {}
@@ -249,62 +428,87 @@ impl BtSeeder {
         Ok(Self {
             tracker_port,
             seeder_port,
-            announce_url: format!("http://127.0.0.1:{tracker_port}/announce"),
+            announce_url,
+            torrent_path,
             seeder,
             tracker,
-            workspace_root,
+            _state_dir: state_dir,
+            _fixture: fixture,
         })
+    }
+
+    pub fn torrent_path(&self) -> &Path {
+        &self.torrent_path
     }
 
     pub async fn shutdown(mut self) {
         let _ = self.seeder.start_kill();
-        let _ = self.tracker.start_kill();
         let _ = self.seeder.wait().await;
-        let _ = self.tracker.wait().await;
+        self.tracker.shutdown().await;
     }
 }
 
 /// Compute the BitTorrent v1 info hash (SHA1 of the raw bencoded
 /// `info` dict) for a `.torrent` file and return a magnet URI pointing
 /// at the given tracker.
-///
-/// `torrent_path` is the absolute path to the `.torrent` file. The
-/// bencoded info dict is located by scanning for the `"4:info"` key
-/// (length-prefixed) at the top level of the root dict; we then match
-/// the closing `e` that ends the info dict by tracking dict/list depth
-/// from there. This is sufficient for well-formed, single-file-or-multi-
-/// file torrents like the testdata fixture.
 pub fn magnet_for_torrent(torrent_path: &Path, tracker_url: &str) -> Result<String, String> {
     let bytes = std::fs::read(torrent_path).map_err(|e| format!("read torrent: {e}"))?;
-    // Top-level must be a dict.
     if bytes.first() != Some(&b'd') {
         return Err("torrent root is not a bencoded dict".into());
     }
-    // Find the `"4:info"` key (4 bytes: '4', ':', 'i', 'n', 'f', 'o').
     const KEY: &[u8] = b"4:info";
     let info_start = bytes
         .windows(KEY.len())
         .position(|w| w == KEY)
         .ok_or_else(|| "info dict not found in torrent".to_string())?
         + KEY.len();
-    let mut depth: i32 = 1;
+    if bytes.get(info_start) != Some(&b'd') {
+        return Err("info value is not a dictionary".into());
+    }
+    let mut depth: i32 = 0;
     let mut i = info_start;
-    while i < bytes.len() && depth > 0 {
+    while i < bytes.len() {
         match bytes[i] {
-            b'd' | b'l' => depth += 1,
-            b'e' => depth -= 1,
-            b'i' => {
-                // Integer: skip until the trailing 'e'.
-                if let Some(end) = bytes[i + 1..].iter().position(|&b| b == b'e') {
-                    i += 1 + end;
-                    continue;
-                } else {
-                    return Err("unterminated integer in info dict".into());
+            b'd' | b'l' => {
+                depth += 1;
+                i += 1;
+            }
+            b'e' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    break;
                 }
             }
-            _ => {}
+            b'i' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'e' {
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return Err("unterminated integer in info dict".into());
+                }
+                i += 1;
+            }
+            b'0'..=b'9' => {
+                let len_start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let len: usize = std::str::from_utf8(&bytes[len_start..i])
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| "bad byte-string length in info dict".to_string())?;
+                if bytes.get(i) != Some(&b':') {
+                    return Err("missing ':' after byte-string length".into());
+                }
+                i += 1 + len;
+                if i > bytes.len() {
+                    return Err("byte string runs past end of torrent".into());
+                }
+            }
+            _ => return Err("unexpected byte in info dict".into()),
         }
-        i += 1;
     }
     if depth != 0 {
         return Err("info dict not closed".into());

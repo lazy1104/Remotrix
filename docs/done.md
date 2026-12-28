@@ -14,7 +14,7 @@ Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29). Entries below are **present in
 | `aria2-next` sidecar supervisor | `src/engine/{mod,runtime,sidecar,session,install}.rs`: runtime fetch from `AnInsomniacy/aria2-next` Releases, sha256 check, `.installed` cache, directory-scan self-heal, `ARIA2_BIN` override, stale-process cleanup (`/proc/<pid>/exe` + `--stop-with-process`), `CREATE_NO_WINDOW` on Windows. |
 | Double event loop & RPC bridge | `iced` main loop + tokio supervisor; `EngineCmd` / `EngineEvent` over `mpsc`; `aria2-ws 0.5` (`ws://127.0.0.1:<port>/jsonrpc`, random per-session `--rpc-secret`); 1 s fast poll + 10 s slow scan + WebSocket notifications; configurable RPC port with conflict fallback. |
 | Task lifecycle | `addUri` (single/multi-URL), `addTorrent` (file / `.torrent` URL / magnet), `addMetalink`, `pause`/`unpause`/`remove`/`forceRemove`/`removeDownloadResult`, `saveSession`, `shutdown`/`forceShutdown`, `changeOption`/`changeGlobalOption`, `getOption`; filter-scoped bulk actions, re-download reusing GID + rename + advanced options, missing-file cleanup. |
-| Persistence | SQLite (`src/storage/db.rs`, `rusqlite` bundled) for task metadata/progress; `session.txt` as `--input-file` + `--save-session` (5 s); double startup cleanup of `error` tasks (`strip_error_tasks_from_session` + `prune_error_tasks_in_aria2`) to stop cross-restart retry loops. |
+| Persistence | SQLite (`src/storage/db.rs`, `rusqlite` bundled) for task metadata/progress; `session.txt` as `--input-file` + `--save-session` (5 s); sidecar `--state-dir=<aria2 dir>/state` isolates resume state; double startup cleanup of `error` tasks (`strip_error_tasks_from_session` + `prune_error_tasks_in_aria2`) to stop cross-restart retry loops. |
 | Protocol extras | ED2K `server.met` / `nodes.dat` embedded defaults + cache + sync (`src/storage/ed2k_bootstrap.rs`, `src/engine/ed2k.rs`), BT tracker presets/custom list/sync, `select-file` CSV + tri-state file tree, BT piece map; ED2K Search UI wired into Settings → ED2K (`docs/06-ed2k.md`). |
 | Proxy & network | Global HTTP/SOCKS5 proxy + per-task proxy with Basic Auth, global/per-task upload/download limits, speed-limit time windows + weekday schedule, UA / Referer / Cookie (via `header`) / custom headers, retry-wait / connect-timeout / max-tries. |
 
@@ -66,8 +66,12 @@ Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29). Entries below are **present in
 - `cargo clippy --workspace` and `cargo fmt --check` are the project's pre-commit gates;
   unit tests exist for engine helpers, settings/updater version logic, task options, scheduler,
   clipboard parsing, UI state and extension API.
-- `tests/download_e2e.rs` exercises HTTP (resume, retries, TLS, SHA-256), metalink, BT metadata,
-  and engine-update flows **only when `ARIA2_BIN` points at a real `aria2-next` binary**; otherwise
-  every test skips (`docs/08-testing.md`). CI does **not** run the live suite.
-- 6 e2e tests remain `#[ignore]`d (session replay, `/hang` timeout, graceful partial restart,
-  3 BT seeder/announce tests). See `todo.md` for the resulting coverage debt.
+- `tests/download_e2e.rs` (14 tests) exercises HTTP (resume, retries, TLS, SHA-256), pause/resume,
+  graceful partial restart, session replay, `/hang` timeout, BT torrent/magnet/file-selection, and
+  failure flows. All are enabled (no `#[ignore]`); unit/contract runs skip them without `ARIA2_BIN`,
+  while `.github/workflows/ci.yml` runs them live against pinned `aria2-next 3.1.5`.
+- `tests/aria2_contract.rs` drives a mock WebSocket JSON-RPC server with representative
+  `aria2-next` 3.x payloads (including BT `announceList`) and asserts the exact option key set from
+  `Settings::to_aria2_task_options()` against a pinned allow-list.
+- `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy --workspace --all-targets`,
+  `cargo test --workspace --locked`, and the live `download-e2e` job.

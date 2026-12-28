@@ -120,8 +120,6 @@ dependencies = [
 [[package]]
 name = "aria2-ws"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8324509bdfeffe36b3f5a9dedeb477e821d63ebef983bbd241c0caf836b40c0d"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4521,6 +4519,7 @@ dependencies = [
  "system-fonts",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

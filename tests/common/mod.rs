@@ -271,14 +271,6 @@ impl Harness {
                 return None;
             }
         };
-        // aria2 reads its state dir from the real `$HOME` via
-        // `getpwuid_r` (it does NOT honor a redirected `HOME` env var
-        // the way the Rust `directories` crate does), so the per-test
-        // temp-dir redirection we use for `session.txt` does not extend
-        // to BT fast-resume caches. Wipe the global state before each
-        // test so a previous run's stale piece-bitfield can't reject
-        // a fresh download with a "mismatching file size" warning.
-        wipe_aria2_state_for_test();
         let prev_home = std::env::var_os("HOME");
         let temp = match TempDir::new() {
             Ok(t) => t,
@@ -287,13 +279,6 @@ impl Harness {
                 return None;
             }
         };
-        // Wipe aria2's *global* state dirs (it doesn't honour
-        // redirected HOME for state-dir / cache-dir) so a previous
-        // test's stale bitfields can't reject a fresh download with
-        // a "mismatching file size" warning. Done before HOME is
-        // redirected so we wipe the *original* home's aria2 dirs,
-        // which is also where aria2 will read on this test run.
-        wipe_aria2_state_for_test();
         // SAFETY: std::env::set_var is marked unsafe because the underlying
         // C runtime is not thread-safe; under #[serial(aria2)] tests run
         // strictly sequentially so this is fine.
@@ -593,7 +578,7 @@ impl Harness {
 /// sidecar this harness uses). Precise by construction so a shell whose
 /// command line merely mentions the path is never hit.
 #[cfg(target_os = "linux")]
-fn kill_straggler_aria2(bin: &Path) {
+pub fn kill_straggler_aria2(bin: &Path) {
     let bin = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return;
@@ -623,7 +608,7 @@ fn kill_straggler_aria2(bin: &Path) {
 /// macOS has no `/proc`; `pkill -x` matches the process name only (never
 /// the command line), so it cannot hit the invoking shell.
 #[cfg(not(target_os = "linux"))]
-fn kill_straggler_aria2(bin: &Path) {
+pub fn kill_straggler_aria2(bin: &Path) {
     let comm = bin
         .file_name()
         .and_then(|n| n.to_str())
@@ -641,39 +626,6 @@ fn restore_home(prev: Option<OsString>) {
         match prev {
             Some(v) => std::env::set_var("HOME", v),
             None => std::env::remove_var("HOME"),
-        }
-    }
-}
-
-/// Best-effort cleanup of aria2's global state dirs. aria2 stores
-/// its BT bitfields / DHT / etc. under `~/.local/state/aria2-next/`
-/// *and* `~/.aria2-next/`, and the GUI's persisted session + cached
-/// per-info-hash `.torrent` metadata files under
-/// `~/.local/share/remotrix/aria2/`. None of these paths honour a
-/// redirected `$HOME` env var (aria2 reads the real home via
-/// `getpwuid_r`), so per-test temp-dir isolation alone isn't enough —
-/// a previous run's stale bitfields can reject a fresh download with
-/// a "mismatching file size" warning. Wipe all known paths before
-/// each test. Safe under `#[serial(aria2)]`.
-pub fn wipe_aria2_state_for_test() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let home = std::path::PathBuf::from(home);
-    // aria2's legacy + current state roots.
-    for rel in [".local/state/aria2-next", ".aria2-next"] {
-        let _ = std::fs::remove_dir_all(home.join(rel));
-    }
-
-    let app_dir = home.join(".local/share/remotrix/aria2");
-    let _ = std::fs::remove_file(app_dir.join("session.txt"));
-    let _ = std::fs::remove_file(app_dir.join("aria2.pid"));
-    if let Ok(dir) = std::fs::read_dir(&app_dir) {
-        for entry in dir.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("torrent") {
-                let _ = std::fs::remove_file(&p);
-            }
         }
     }
 }

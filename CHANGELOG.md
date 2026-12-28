@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 新增 aria2-next 上游契约测试（`tests/aria2_contract.rs`）：用本机模拟 WebSocket JSON-RPC 服务喂入 3.x 代表性 `tellStatus`/`tellActive` 响应（含 BT `announceList`）以捕获严格反序列化漂移，并校验 `Settings::to_aria2_task_options()` 的全部选项键与维护的允许列表一致。
+- 新增 CI 工作流（`.github/workflows/ci.yml`）：自动执行格式检查、Clippy、全量测试，并在校验上游 SHA-256 后使用固定版本 `aria2-next 3.1.5` 运行真实下载回归套件。
+
 ### Changed
 
+- aria2-next 侧车的状态目录改为应用数据目录下的 `aria2/state`（`--state-dir`），不再写入全局用户状态目录；同时启用此前因会话回放、超时重试与本地 BT 造种问题而跳过的 6 个端到端测试，下载回归覆盖率不再留空。
 - 降低隐藏到托盘后的资源占用：隐藏时暂停非必要订阅（窗口几何持久化、详情刷新、toast/滚动/边框/主题动画 tick），跳过 UI 构建，并清理临时动画与 toast 等缓存；数据库进度仍按较低频率落盘。
 - 降低引擎轮询开销：`poll_loop` 不再额外请求 `getGlobalStat`，改由活动任务速度汇总（变化时才上报）；10 秒慢扫描复用最近一次活动任务快照，并在空闲时降频到 30 秒，减少空闲与多任务时的 RPC 往返。
 
@@ -16,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 修复应用更新时「正在下载更新…」toast 在下载完成后不会消失、与「准备更新」toast 同时残留的问题：现在记录下载中 toast 的 id，并在更新就绪、失败或重新开始时主动关闭它。
 - 修复 Windows 资源管理器重启后系统托盘图标不再恢复的问题：托盘守护窗口从收不到 `TaskbarCreated` 广播的 message-only 窗口（`HWND_MESSAGE`）改为隐藏的顶层窗口，并移到守护线程自身创建与泵消息，确保 Explorer 重启后能收到广播并重建托盘；重建后还会做健康检查，失败时自动重试数次。
+- 修复 aria2-next 3.x 部分 `tellStatus` 响应省略已废弃字段（如 `pieceLength`/`numPieces`）时解析失败、导致进度轮询与启动同步中断的问题：在 `vendor/aria2-ws` 为响应结构补充缺省值，并用模拟 WebSocket 契约测试锁定 3.x 代表性响应。
 - 修复 aria2-next 全局选项下发被单个未知选项整体打断的问题：启动时读取并记录引擎版本与启用特性，按能力过滤不支持的选项；`changeGlobalOption` 遇到 `Unknown option` 时自动剔除该键重试并缓存，其余限速、代理等全局设置不会再丢失，部分失败会在界面提示。
 - 修复 aria2-next 待更新二进制校验通过但无法运行时替换掉可用版本的问题：应用待更新前先执行 `--version` 冒烟校验（5 秒超时），失败则保留当前版本并清理损坏的暂存文件；成功替换时保留旧二进制，新版本启动失败会自动回滚到上一可用版本。
 - 修复 aria2-next 3.x 下「仅获取 BT 元数据」模式会静默下载完整种子内容的问题：按引擎版本切换策略，旧版继续使用 `bt-metadata-only` / `bt-save-metadata`，3.x 改用 `pause-metadata` 让内容下载保持暂停；并补充对应单测。

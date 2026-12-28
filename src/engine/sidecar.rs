@@ -125,6 +125,8 @@ impl Sidecar {
             find_free_port_excluding(&reserved_tcp).map_err(|e| format!("port allocation: {e}"))?
         };
 
+        let state_dir = config.session_path.join("state");
+        std::fs::create_dir_all(&state_dir).map_err(|e| format!("create aria2 state dir: {e}"))?;
         let session_file = config.session_path.join("session.txt");
         if !session_file.exists() {
             std::fs::write(&session_file, "").map_err(|e| format!("create session file: {e}"))?;
@@ -170,6 +172,8 @@ impl Sidecar {
             .arg(port.to_string())
             .arg("--rpc-secret")
             .arg(&secret)
+            .arg("--state-dir")
+            .arg(&state_dir)
             .arg("--input-file")
             .arg(&session_str)
             .arg("--save-session")

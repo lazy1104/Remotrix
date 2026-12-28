@@ -16,8 +16,8 @@ the RPC protocol, build/runtime fetch, or the release profile.
   - `runtime.rs` — supervisor (`run_supervisor`), `boot`, 1 Hz `poll_loop` (global speed summed
     from active tasks; slow scan reuses the last active snapshot and backs off 10s → 30s when idle),
     notification task, `on_sidecar_ready`
-  - `sidecar.rs` — `Sidecar::spawn`, RPC port selection, `--input-file` / `--save-session` args,
-    post-spawn error-task pruning
+  - `sidecar.rs` — `Sidecar::spawn`, RPC port selection, `--state-dir` (under `<data_dir>/aria2/state`)
+    plus `--input-file` / `--save-session` args, post-spawn error-task pruning
   - `session.rs` — `session.txt` parsing/rewriting (`strip_error_tasks_from_session`)
   - `commands.rs` — command dispatch (`handle_client_cmd`), global options, speed limits
   - `ops.rs` — task add/remove/select-files helpers and URL/option helpers
@@ -75,8 +75,10 @@ summary:
 
 - GUI/UI: `iced 0.14` (tokio, advanced, canvas, svg, markdown), `iced_aw 0.14`,
   `iced_anim =0.3.1`, `palette 0.7`, `mundy 0.2`, `rfd 0.17`, `image 0.25` (png).
-- Engine/IPC: `aria2-ws 0.5`, `tokio 1` (full), `salvo 1.0` (cors/server/http1/server-handle),
-  `reqwest 0.13` (rustls/json/socks), `sha2 0.11`, `base64 0.23`, `hex 0.4`, `libc 0.2`.
+- Engine/IPC: `aria2-ws 0.5` (locally patched at `vendor/aria2-ws` with tolerant `serde(default)`
+  for aria2-next 3.x status payloads; see `vendor/aria2-ws/PATCHES.md`), `tokio 1` (full),
+  `salvo 1.0` (cors/server/http1/server-handle), `reqwest 0.13` (rustls/json/socks), `sha2 0.11`,
+  `base64 0.23`, `hex 0.4`, `libc 0.2`.
 - Data/config/i18n: `rusqlite 0.40` (bundled/fallible_uint), `serde`/`serde_json`,
   `directories 6`, `chrono 0.4` (clock), `fluent-templates 0.15.1`, `fontdb 0.24`,
   `system-fonts 0.1`.

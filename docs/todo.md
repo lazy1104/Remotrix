@@ -11,9 +11,8 @@ Status legend: **MISSING** = not implemented · **HIDDEN** = implemented but unr
 
 ## P0 — Correctness, safety, upstream compatibility
 
-| # | Status | Item | Evidence / action |
-|---|---|---|---|
-| P0-8 | **UNTESTED** | Live download regression suite is not wired into CI and skips silently without `ARIA2_BIN`; 6 e2e tests are `#[ignore]`d (session replay, `/hang` timeout, graceful partial restart, 3 BT seeder/announce tests). | `docs/08-testing.md:15-26`; `tests/download_e2e.rs:425,702,894,1273,1330,1419`; `.github/workflows/release.yml`. Add a CI job with a pinned `aria2-next` version and resolve the 6 ignores (some need upstream `--state-dir=<temp>` / session-replay fixes). |
+No open P0 items. P0-5/P0-7/P0-8 (advanced header editing, stale i18n keys, live e2e CI wiring)
+were resolved in the current `[Unreleased]` cycle.
 
 ### aria2-next 3.x compatibility snapshot (checked 2026-12-26)
 
@@ -30,9 +29,10 @@ releases in the previous four months, 933 stars, GPL-2.0-or-later. Current Remot
   `src/options/Options.cc` (`bt-require-crypto` → `bt-encryption=required`, `disk-cache` → ignored).
 - **Incompatible / degraded**: FTP removed; Metalink 3 removed (`.meta4` / Metalink 4 still works);
   `bt-metadata-only` / `bt-save-metadata` retired (use `--pause-metadata`); `ed2kSearch` options
-  differ from the injected bootstrap keys; `aria2-ws 0.5.1` deserializes `Status` /
-  `BittorrentStatus` / `File` / `GlobalStat` with **no `#[serde(default)]`** and string-encoded
-  numbers, so any upstream field rename/omission breaks the entire poll/sync chain.
+  differ from the injected bootstrap keys; upstream `aria2-ws 0.5.1` deserializes `Status` /
+  `BittorrentStatus` / `File` strictly — we now vendor a `serde(default)` patch at
+  `vendor/aria2-ws` and guard it with `tests/aria2_contract.rs` mock-WebSocket payloads plus a
+  pinned option allow-list.
 - **Release/asset contract**: upstream ships exactly
   `aria2-next-<version>-{linux-x86_64,linux-aarch64,macos-arm64,macos-x86_64,windows-x86_64.exe,windows-arm64.exe,android-arm64}` +
   `aria2-next-<version>-checksums.sha256`, matching `platform_slug()` and
@@ -64,11 +64,9 @@ releases in the previous four months, 933 stars, GPL-2.0-or-later. Current Remot
 1. **Unit-test coverage** (`README.md`): `src/app/`, `src/update/{add,engine,misc,settings,task}.rs`, `src/ui/view.rs` + `src/ui/settings/*`, `src/platform/*`, `src/engine/{ed2k,install}.rs`, `src/config/paths.rs`, `src/storage/db.rs` have little or no coverage.
 2. **Extension API e2e**: 15 tests in `src/integration/extension_api.rs:436-638` only cover pure helpers; no real HTTP request test (`tests/extension_e2e.rs` was planned but not landed).
 3. **aria2_fetcher filesystem tests**: `apply_pending_update`, `stage_pending`, `sha256_file`, `scan_for_binary` need `tempfile`-isolated tests.
-4. **Upstream option/response contract tests**: add a mock JSON-RPC/WebSocket test that feeds representative `tellStatus` payloads (including BT `announceList`) to catch `aria2-ws` strict deserialization drift; assert every option key in `to_aria2_task_options()` against a maintained allow-list.
-5. **CI**: `.github/workflows/release.yml` only packages; add `cargo test --workspace`, `cargo clippy --workspace`, `cargo fmt --check`, and a live `download_e2e` job with pinned `ARIA2_BIN`.
-6. **Metadata edge cases**: clear-completed only clears local DB, not aria2 stopped queue (restart may resync); paused/waiting tasks snapshot 0% progress in DB; DB `upsert_meta` hardcodes `waiting`; torrent ghost tasks cannot be rebuilt because `.torrent` bytes/path are not persisted (`docs/07-behavior-gotchas.md:9-45`; `.kilo/plans/1785468632206-ghost-task-resume-reconcile.md:79-81`).
-7. **UI/known trade-offs**: popover has no Esc-to-close; details panel cannot change output file name of a running task; `is_safe_out` is stricter on re-download than on Add (`docs/07-behavior-gotchas.md:321-329,491-497`); clipboard Smart filter can take ~10 s/URL and whole-line mode can merge prose into a URL (`docs/07-behavior-gotchas.md:64-114`).
-8. **Docs hygiene**: `README.md` / `README_EN.md` 截图占位仍待补；新增/调整模块时同步更新 `docs/02-conventions.md` 的模块列表与 `README` 的代码结构图。
+4. **Metadata edge cases**: clear-completed only clears local DB, not aria2 stopped queue (restart may resync); paused/waiting tasks snapshot 0% progress in DB; DB `upsert_meta` hardcodes `waiting`; torrent ghost tasks cannot be rebuilt because `.torrent` bytes/path are not persisted (`docs/07-behavior-gotchas.md:9-45`; `.kilo/plans/1785468632206-ghost-task-resume-reconcile.md:79-81`).
+5. **UI/known trade-offs**: popover has no Esc-to-close; details panel cannot change output file name of a running task; `is_safe_out` is stricter on re-download than on Add (`docs/07-behavior-gotchas.md:321-329,491-497`); clipboard Smart filter can take ~10 s/URL and whole-line mode can merge prose into a URL (`docs/07-behavior-gotchas.md:64-114`).
+6. **Docs hygiene**: `README.md` / `README_EN.md` 截图占位仍待补；新增/调整模块时同步更新 `docs/02-conventions.md` 的模块列表与 `README` 的代码结构图。
 
 ---
 

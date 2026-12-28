@@ -174,6 +174,12 @@ the next boot. An explicit `aria2_bin_dir` / `log_dir` override still wins over 
 default. Path changes are staged as a pending change and only take effect after restart
 via 保存并重启; the per-row 重置默认 restores the draft to the last-resolved value.
 
+The aria2 sidecar is also spawned with `--state-dir=<aria2 dir>/state`, so aria2-next's
+resume-state / BT bitfields stay inside the app data directory (honouring path overrides and
+`$HOME` redirection in tests) instead of the global per-user state directory. Do not remove this
+flag: without it `aria2-next` resolves state via the real home and e2e tests must wipe/mutate the
+user's global state.
+
 Gotcha: if the app data dir is placed on a `noexec` mount, the nested `aria2-next` binary
 can no longer be executed. Point `aria2_bin_dir` at an exec-capable location as an escape
 hatch.

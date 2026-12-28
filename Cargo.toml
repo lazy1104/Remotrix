@@ -85,6 +85,7 @@ lto = "thin"
 codegen-units = 16
 
 [dev-dependencies]
+tokio-tungstenite = "0.26"
 axum = "0.8"
 axum-server = { version = "0.9", features = ["tls-rustls"] }
 bytes = "1"
@@ -94,3 +95,7 @@ serial_test = "4"
 sha1 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "io-util", "sync", "net"] }
+
+[patch.crates-io]
+# Local compatibility patch for aria2-next 3.x status responses (omitted pieceLength/numPieces).
+aria2-ws = { path = "vendor/aria2-ws" }

@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  ARIA2_NEXT_VERSION: "3.1.5"
+
+jobs:
+  lint:
+    name: Format & clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Install Linux build deps
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Install Linux build deps
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+
+      - name: Run workspace tests (unit + contract)
+        run: |
+          cargo test --workspace --locked --lib --bins
+          cargo test --test aria2_contract --test axum_smoke --locked
+
+  download-e2e:
+    name: Live download_e2e (aria2-next 3.1.5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: e2e
+
+      - name: Install Linux build deps
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+
+      - name: Install pinned aria2-next
+        run: |
+          set -euo pipefail
+          asset="aria2-next-${ARIA2_NEXT_VERSION}-linux-x86_64"
+          base="https://github.com/AnInsomniacy/aria2-next/releases/download/v${ARIA2_NEXT_VERSION}"
+          mkdir -p "$RUNNER_TEMP/aria2"
+          curl -fsSL "$base/$asset" -o "$RUNNER_TEMP/aria2/$asset"
+          curl -fsSL "$base/aria2-next-${ARIA2_NEXT_VERSION}-checksums.sha256" \
+            -o "$RUNNER_TEMP/aria2/checksums.sha256"
+          (cd "$RUNNER_TEMP/aria2" && grep -F "$asset" checksums.sha256 | sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/aria2/$asset"
+          echo "ARIA2_BIN=$RUNNER_TEMP/aria2/$asset" >> "$GITHUB_ENV"
+
+      - name: Run live download e2e suite
+        run: cargo test --test download_e2e --locked -- --nocapture

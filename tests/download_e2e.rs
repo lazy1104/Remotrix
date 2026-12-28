@@ -422,18 +422,10 @@ async fn http_split_does_not_break_download() -> Result<(), String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "aria2-next removes completed HTTP tasks from its in-memory \
-            set before graceful_stop's save_session runs, so the session \
-            file is empty after a HTTP-only run. The plan's Phase 5 \
-            relies on a session-replay path we couldn't make work; track \
-            as a follow-up (BT-torrent tasks do persist via bt-save-metadata)."]
 async fn engine_restart_replays_session() -> Result<(), String> {
     common::init_tracing();
     if !is_aria2_next_available() {
         return Ok(());
-    }
-    unsafe {
-        wipe_aria2_state_for_restart();
     }
     let prev_home = std::env::var_os("HOME");
     let temp = tempfile::TempDir::new().map_err(|e| format!("TempDir: {e}"))?;
@@ -463,6 +455,24 @@ async fn engine_restart_replays_session() -> Result<(), String> {
     let pump1 = pump_events(rx1, events1.clone());
     wait_for_engine_ready(&events1, Duration::from_secs(20)).await?;
     wait_for_sync_complete(&events1, Duration::from_secs(10)).await?;
+
+    // aria2 only writes unfinished tasks to `--save-session` unless
+    // `force-save` is enabled. Enable it so the completed task is
+    // persisted into session.txt and replayed on the next boot.
+    let _ = handle1
+        .cmd_tx
+        .send(remotrix::engine::EngineCmd::ApplyAria2Options {
+            options: aria2_ws::TaskOptions {
+                extra_options: [(
+                    "force-save".to_string(),
+                    serde_json::Value::String("true".to_string()),
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+        });
+    tokio::time::sleep(Duration::from_millis(250)).await;
 
     let gid1 = match handle1
         .cmd_tx
@@ -620,10 +630,6 @@ fn is_aria2_next_available() -> bool {
         .unwrap_or(false)
 }
 
-unsafe fn wipe_aria2_state_for_restart() {
-    common::wipe_aria2_state_for_test();
-}
-
 fn restore_home_env(prev: Option<std::ffi::OsString>) {
     restore_home(prev);
 }
@@ -699,11 +705,6 @@ async fn http_always500_yields_error_with_code() -> Result<(), String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "aria2-next treats the open-but-idle /hang connection as \
-            'no bytes yet' rather than 'connect-timeout fired', so \
-            the test times out before erroring. The 5xx retry path \
-            (test 8) already covers the retry-on-error surface; track \
-            the connect-timeout retry as a follow-up."]
 async fn http_hang_endpoint_triggers_retry_until_timeout() -> Result<(), String> {
     common::init_tracing();
     let harness = match Harness::new().await {
@@ -891,11 +892,6 @@ async fn http_redownload_reuses_renamed_output() -> Result<(), String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "graceful restart of a partial download requires engine \
-            source changes to expose the second-engine spawn path through \
-            the public Harness API; tracked as a follow-up. The \
-            engine_restart_replays_session test covers the simpler \
-            complete-task replay case in isolation."]
 async fn http_graceful_restart_resumes_partial_download() -> Result<(), String> {
     common::init_tracing();
     if common::aria2_bin().is_none() {
@@ -1165,9 +1161,9 @@ fn kill_aria2_by_pid(session_dir: &std::path::Path) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = std::process::Command::new("pkill")
-        .args(["-9", "-f", "aria2-next"])
-        .output();
+    if let Some(bin) = common::aria2_bin() {
+        common::kill_straggler_aria2(&bin);
+    }
     let _ = std::process::Command::new("pkill")
         .args(["-9", "-x", "aria2c"])
         .output();
@@ -1246,31 +1242,22 @@ async fn wait_for_terminal(
     }
 }
 
-fn workspace_root() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
 // ===========================================================================
 // Phase 4 — BitTorrent tests (11, 12, 13)
 //
-// NOTE: These three BT tests are scaffolded but currently `#[ignore]`d.
-// Driving aria2-next's BT fast-resume against a freshly-spawned seeder
-// needs more work than the plan allowed for: aria2's global state dir
-// (which it resolves via `getpwuid_r`, ignoring any redirected `$HOME`)
-// carries piece-level bitfields that survive between test runs, and
-// the bundled `media_pack.torrent` is hard-coded to announce at
-// `127.0.0.1:6969`, so we'd need a global port-lock to keep the suite
-// serial. Both are real but require either an aria2 source tweak
-// (`--state-dir=<temp>`) or a regenerated torrent. Track the follow-up
-// separately rather than ship half-working tests.
-//
-// Each test body below is fully written; gating on `#[ignore]` keeps
-// the suite green while preserving the work.
+// The engine sidecar passes `--state-dir=<app-data>/state` (under the
+// temp `$HOME` in tests) and the seeder fixture generates its own
+// `media_pack/` + `.torrent` + in-process tracker on a free port with a
+// temp state dir, so no ignored `testdata/` files or global state are
+// needed. The tracker omits the requesting peer from its compact peer
+// list so libtorrent connects to the seeder instead of itself. Tests
+// disable seeding with `seed-time=0` so normal torrents reach `complete`
+// deterministically. `#[serial(aria2)]` still serialises the shared
+// `$HOME` env mutation.
 // ===========================================================================
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "BT seeder/announce plumbing needs follow-up (see plan §Phase 4)"]
 async fn bt_torrent_completes_via_local_seeder() -> Result<(), String> {
     common::init_tracing();
     let bin = match aria2_bin() {
@@ -1285,7 +1272,7 @@ async fn bt_torrent_completes_via_local_seeder() -> Result<(), String> {
         harness.shutdown().await;
         return Err("engine not ready".into());
     }
-    let seeder = match BtSeeder::start(&bin, workspace_root()).await {
+    let seeder = match BtSeeder::start(&bin).await {
         Ok(s) => s,
         Err(e) => {
             harness.shutdown().await;
@@ -1293,7 +1280,11 @@ async fn bt_torrent_completes_via_local_seeder() -> Result<(), String> {
         }
     };
 
-    let torrent = workspace_root().join("testdata").join("media_pack.torrent");
+    let mut bt_opts = serde_json::Map::new();
+    bt_opts.insert("seed-time".into(), serde_json::Value::String("0".into()));
+    harness.apply_options(bt_opts).await;
+
+    let torrent = seeder.torrent_path().to_path_buf();
     let save_dir = harness.download_dir.clone();
     let gid = match harness.add_torrent(&torrent, save_dir.clone(), None).await {
         Some(g) => g,
@@ -1327,7 +1318,6 @@ async fn bt_torrent_completes_via_local_seeder() -> Result<(), String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "BT seeder/announce plumbing needs follow-up (see plan §Phase 4)"]
 async fn bt_magnet_metadata_only_then_follow() -> Result<(), String> {
     common::init_tracing();
     let bin = match aria2_bin() {
@@ -1342,7 +1332,7 @@ async fn bt_magnet_metadata_only_then_follow() -> Result<(), String> {
         harness.shutdown().await;
         return Err("engine not ready".into());
     }
-    let seeder = match BtSeeder::start(&bin, workspace_root()).await {
+    let seeder = match BtSeeder::start(&bin).await {
         Ok(s) => s,
         Err(e) => {
             harness.shutdown().await;
@@ -1350,7 +1340,11 @@ async fn bt_magnet_metadata_only_then_follow() -> Result<(), String> {
         }
     };
 
-    let torrent = workspace_root().join("testdata").join("media_pack.torrent");
+    let mut bt_opts = serde_json::Map::new();
+    bt_opts.insert("seed-time".into(), serde_json::Value::String("0".into()));
+    harness.apply_options(bt_opts).await;
+
+    let torrent = seeder.torrent_path().to_path_buf();
     let magnet = magnet_for_torrent(&torrent, &seeder.announce_url)
         .map_err(|e| format!("magnet_for_torrent: {e}"))?;
 
@@ -1365,39 +1359,89 @@ async fn bt_magnet_metadata_only_then_follow() -> Result<(), String> {
         )
         .await;
 
-    let meta_gid = wait_for_added_gid(&harness.events, "media_pack", BT_TEST_TIMEOUT).await?;
-    let meta_status = wait_for_terminal(&harness.events, &meta_gid, BT_TEST_TIMEOUT).await?;
-    if meta_status != "complete" {
+    let meta_gid = wait_for_added_gid(&harness.events, "magnet:", BT_TEST_TIMEOUT).await?;
+    // aria2-next 3.x retires bt-metadata-only / bt-save-metadata: a
+    // metadata-only magnet download resolves metadata and lands in the
+    // paused state with the full file list exposed instead of writing a
+    // `.torrent` file and completing as a separate task.
+    let paused = harness
+        .events
+        .wait_for(
+            |e| {
+                matches!(
+                    e,
+                    EngineEvent::Progress { gid, status, total, .. }
+                        if gid == &meta_gid && status == "paused" && *total > 0
+                )
+            },
+            BT_TEST_TIMEOUT,
+        )
+        .await;
+    if paused.is_none() {
+        seeder.shutdown().await;
+        harness.shutdown().await;
+        return Err("magnet metadata download never reached paused with metadata".into());
+    }
+    let snap = harness.events.progress(&meta_gid).await;
+    if snap.as_ref().is_none_or(|p| p.downloaded != 0) {
         seeder.shutdown().await;
         harness.shutdown().await;
         return Err(format!(
-            "metadata-only download did not complete: {meta_status}"
+            "metadata-only magnet should pause before content downloads, got {snap:?}"
         ));
     }
 
-    let downloaded_torrent = find_recent_torrent(&save_dir).ok_or_else(|| {
-        format!(
-            "no .torrent file found in {} after metadata-only download",
-            save_dir.display()
+    let _ = harness
+        .handle
+        .cmd_tx
+        .send(remotrix::engine::EngineCmd::FetchTaskDetails(
+            meta_gid.clone(),
+        ));
+    let details = harness
+        .events
+        .wait_for(
+            |e| {
+                matches!(
+                    e,
+                    EngineEvent::TaskDetails { gid, details }
+                        if gid == &meta_gid && details.files.len() >= 2
+                )
+            },
+            Duration::from_secs(10),
         )
-    })?;
-
-    let follow_gid = match harness
-        .add_torrent(&downloaded_torrent, save_dir.clone(), None)
-        .await
-    {
-        Some(g) => g,
-        None => {
-            seeder.shutdown().await;
-            harness.shutdown().await;
-            return Err("FollowTorrent never produced an Added event".into());
-        }
-    };
-    let follow_status = wait_for_terminal(&harness.events, &follow_gid, BT_TEST_TIMEOUT).await?;
-    if follow_status != "complete" {
+        .await;
+    if details.is_none() {
         seeder.shutdown().await;
         harness.shutdown().await;
-        return Err(format!("torrent follow did not complete: {follow_status}"));
+        return Err("metadata-only magnet did not expose its file list".into());
+    }
+
+    if harness.resume_and_wait(&meta_gid).await.is_none() {
+        seeder.shutdown().await;
+        harness.shutdown().await;
+        return Err("resuming metadata-paused magnet never became active".into());
+    }
+    // Resumed metadata-paused torrents can stay in aria2's `active`
+    // seeding state even with `seed-time=0`; wait for the payload to
+    // finish instead of requiring a terminal `complete` status.
+    let finished = harness
+        .events
+        .wait_for(
+            |e| {
+                matches!(
+                    e,
+                    EngineEvent::Progress { gid, downloaded, total, .. }
+                        if gid == &meta_gid && *total > 0 && downloaded == total
+                )
+            },
+            BT_TEST_TIMEOUT,
+        )
+        .await;
+    if finished.is_none() {
+        dump_events_on_failure(&harness.events, "metadata follow never finished").await;
+        seeder.shutdown().await;
+        harness.shutdown().await;
+        return Err("torrent follow did not finish downloading".into());
     }
     let readme = save_dir.join("media_pack").join("readme.txt");
     if !readme.exists() {
@@ -1416,7 +1460,6 @@ async fn bt_magnet_metadata_only_then_follow() -> Result<(), String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(aria2)]
-#[ignore = "BT seeder/announce plumbing needs follow-up (see plan §Phase 4)"]
 async fn bt_file_selection_deselects_one_file() -> Result<(), String> {
     common::init_tracing();
     let bin = match aria2_bin() {
@@ -1431,7 +1474,7 @@ async fn bt_file_selection_deselects_one_file() -> Result<(), String> {
         harness.shutdown().await;
         return Err("engine not ready".into());
     }
-    let seeder = match BtSeeder::start(&bin, workspace_root()).await {
+    let seeder = match BtSeeder::start(&bin).await {
         Ok(s) => s,
         Err(e) => {
             harness.shutdown().await;
@@ -1439,7 +1482,11 @@ async fn bt_file_selection_deselects_one_file() -> Result<(), String> {
         }
     };
 
-    let torrent = workspace_root().join("testdata").join("media_pack.torrent");
+    let mut bt_opts = serde_json::Map::new();
+    bt_opts.insert("seed-time".into(), serde_json::Value::String("0".into()));
+    harness.apply_options(bt_opts).await;
+
+    let torrent = seeder.torrent_path().to_path_buf();
     let save_dir = harness.download_dir.clone();
 
     let torrent_bytes = std::fs::read(&torrent).map_err(|e| format!("read torrent: {e}"))?;
@@ -1479,9 +1526,10 @@ async fn bt_file_selection_deselects_one_file() -> Result<(), String> {
         return Err(format!("selective BT download did not complete: {status}"));
     }
 
-    let media_root = save_dir.join(&meta.name);
     for f in &meta.files {
-        let p = media_root.join(&f.path);
+        // `TorrentFile::path` already includes the torrent root name
+        // (`media_pack/...`), so join it directly under the save dir.
+        let p = save_dir.join(&f.path);
         let on_disk = p.exists();
         let len = if on_disk {
             std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
@@ -1509,21 +1557,4 @@ async fn bt_file_selection_deselects_one_file() -> Result<(), String> {
     seeder.shutdown().await;
     harness.shutdown().await;
     Ok(())
-}
-
-fn find_recent_torrent(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
-    let entries = std::fs::read_dir(dir).ok()?;
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("torrent") {
-            let modified = e.metadata().and_then(|m| m.modified()).ok();
-            if let Some(m) = modified {
-                if newest.as_ref().is_none_or(|(t, _)| m > *t) {
-                    newest = Some((m, p));
-                }
-            }
-        }
-    }
-    newest.map(|(_, p)| p)
 }
