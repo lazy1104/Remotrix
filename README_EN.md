@@ -33,7 +33,7 @@ with AI assistance.
 - **Window & desktop integration** — `iced 0.14` pure-Rust rendering, frameless window with custom resize handles; system tray (X11 full support, Wayland minimize-only, Windows `TaskbarCreated` watchdog); cross-platform system notifications (`notify-rust`, plus `win_toast` on Windows); `app-single-instance` focuses the existing window.
 - **Theme & i18n** — accent-color swatches auto-derive the full light / dark palette including a M3-style surface background; optional HEX picker with HCT-based derivation; follow system dark / light mode and macOS 14+ / Windows 11 / GNOME accent color, with smooth transition animations; auto-detected `zh_CN` / `en_US`; default font follows the OS UI font (Linux `fc-match`, macOS NSFont, Windows SPI), with optional pinning.
 - **Task browsing** — multi-tab task details (Summary / Activity / Files / Advanced) with a BT piece-completion map and tri-state checkbox file tree for per-task selection; sort by added time / name / size / progress / status; filter by All / Downloading / Completed / Failed, with count badges in the category capsules.
-- **Clipboard & browser takeover** — auto-detect http/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) pairs with the in-house browser extension [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript) to intercept browser downloads, staying protocol-compatible with upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension).
+- **Clipboard & browser takeover** — auto-detect http/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) pairs with the in-house browser extension [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript) to intercept browser downloads.
 - **Extended protocols** — ED2K (automatic `server.met` / `nodes.dat` bootstrap + built-in search), Metalink (`.metalink` / `.meta4` supported via aria2-next), BT tracker auto-sync (preset sources + custom URLs + periodic sync).
 - **Automation & system integration** — HTTP / SOCKS5 global + per-task proxy with Basic Auth; scheduled speed limits by time window + weekday; scheduled shutdown / shutdown-when-all-done; cross-platform system sleep inhibition while downloads are active; launch at login (Linux `.desktop` / Windows `Run`); Settings → Advanced → Paths to override aria2 / app cache / log dirs with automatic data migration on next launch.
 - **Updates** — a shared background downloader (throttling, retry, streaming sha256, Range resume) backs both aria2 and app updates; aria2 silent update + top-border progress bar; AppImage / deb / NSIS app self-update; silent-update scope selector (Off / Engine / App / App + Engine) — "App" silent only downloads, the action still requires the user to click the sticky toast's "Update" button; customizable RPC port with automatic fallback on conflict.
@@ -288,7 +288,7 @@ for aria2 / log still win. The `ARIA2_BIN` env var has the highest priority and 
 
 ## Browser Takeover (Extension API)
 
-Remotrix exposes a local HTTP server (default port `29110`, loopback only). The companion in-house browser extension lives at [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript) and stays protocol-compatible with upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension):
+Remotrix exposes a local HTTP server (default port `29110`, loopback only). The companion in-house browser extension lives at [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript):
 
 - `GET /ping` — heartbeat (requires auth; returns `product: "remotrix"` and `remotrixProtocol`)
 - `GET /stat` — global stats (`downloadSpeed` / `numActive`, etc., mirroring aria2 `getGlobalStat` as strings)
@@ -366,7 +366,7 @@ After changing **Enabled / port / secret / auto-submit / allowed directories**, 
 
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy — the download engine at the core. It is a separate, independently licensed program (GPL-2.0-or-later) that is **not bundled** with Remotrix; it is downloaded from its GitHub Releases at runtime.
 - [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (MIT) — the in-house browser extension, maintained in its own repo and talking to Remotrix through the local extension API.
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT) — upstream browser extension and protocol design reference; Remotrix's local extension API remains protocol-compatible with it.
+- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT) — upstream browser extension and protocol design reference.
 
 ## License
 

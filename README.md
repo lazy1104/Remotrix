@@ -26,7 +26,7 @@ Remotrix 最初是一个学习项目。我喜欢 Motrix / Motrix-next 的设计�
 - **窗口与桌面集成** —— `iced 0.14` 纯 Rust 渲染、自定义无边框窗口与缩放；系统托盘（X11 完整支持，Wayland 仅最小化，Windows 附带 `TaskbarCreated` 看门狗）；跨平台系统通知（Windows 额外走 `win_toast`）；`app-single-instance` 单实例聚焦。
 - **主题与国际化** —— 强调色色板自动派生完整浅 / 深色调色板（含 M3 风格表面背景），可选 HEX 取色 + HCT 派生；跟随系统深色 / 浅色以及 macOS 14+ / Windows 11 / GNOME 强调色，主题切换走平滑过渡；`zh_CN` / `en_US` 自动检测；默认字体跟随系统 UI 字体（Linux `fc-match`、macOS NSFont、Windows SPI），用户可锁定具体字体。
 - **任务浏览** —— 任务详情多标签页（摘要 / 活动 / 文件 / Advanced），BT 分片完成度图与三态复选框文件树单任务选择；按添加时间 / 名称 / 大小 / 进度 / 状态排序，按全部 / 下载中 / 已完成 / 失败筛选，分类胶囊带计数徽标。
-- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）配合自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript）一键接管浏览器下载，接口保持与上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) 协议兼容。
+- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）配合自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript）一键接管浏览器下载。
 - **扩展协议** —— ED2K（server.met / nodes.dat 自动 bootstrap + 内置搜索）、Metalink（`.metalink` / `.meta4` 由 aria2-next 支持）、BT tracker 自动同步（预设源 + 自定义 URL + 定时同步）。
 - **自动化与系统集成** —— HTTP / SOCKS5 全局 + 单任务代理（Basic Auth）；限速时段调度（时间窗 + 星期）；定时关机 / 全部完成关机；下载时跨平台阻止系统休眠；登录自启动（Linux `.desktop` / Windows `Run`）；设置 → 高级 → 路径可分别覆盖 aria2 / 应用缓存 / 日志目录，切换后下次启动自动迁移数据。
 - **更新与升级** —— aria2 与应用统一共享后台下载器（节流、重试、流式 sha256、Range 断点续传）；aria2 静默更新 + 顶边进度条；应用自更新 AppImage / deb / NSIS；「静默更新范围」四档（关闭 / 引擎 / 应用 / 应用 + 引擎），应用静默仅下载，动作由用户点击粘性 toast 上的「更新」按钮触发；RPC 端口可配置，端口冲突自动回退空闲端口。
@@ -251,7 +251,7 @@ cargo fmt --check                                               # 格式检查
 
 ## 浏览器接管（扩展 API）
 
-Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回环地址），配套自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript），接口保持与上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) 协议兼容：
+Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回环地址），配套自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript）：
 
 - `GET /ping` —— 心跳（需鉴权，返回 `product: "remotrix"` 与 `remotrixProtocol`）
 - `GET /stat` —— 全局统计（`downloadSpeed` / `numActive` 等，字符串形式镜像 aria2 `getGlobalStat`）
@@ -329,7 +329,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy —— 核心下载引擎。它是一个独立的、独立许可的程序（GPL-2.0-or-later），**不随 Remotrix 一并打包**；运行时从其 GitHub Releases 下载。
 - [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（MIT）—— 自研浏览器扩展，独立仓库维护，通过本地扩展 API 与 Remotrix 通信。
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT）—— 上游浏览器扩展与协议设计参考；本地扩展 API 保持与其协议兼容。
+- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT）—— 上游浏览器扩展与协议设计参考。
 
 ## 协议
 
