@@ -56,7 +56,8 @@ pub fn parse_torrent(bytes: &[u8]) -> Option<TorrentMeta> {
             path: name.clone(),
             length: length as u64,
         });
-    } else if let Some(list) = lookup(info, b"files").and_then(|v| v.as_list()) {
+    } else {
+        let list = lookup(info, b"files").and_then(|v| v.as_list())?;
         for (i, entry) in list.iter().enumerate() {
             let entry = entry.as_dict()?;
             let length = lookup(entry, b"length")?.as_int()?;
@@ -82,8 +83,6 @@ pub fn parse_torrent(bytes: &[u8]) -> Option<TorrentMeta> {
                 length: length as u64,
             });
         }
-    } else {
-        return None;
     }
 
     if files.is_empty() {

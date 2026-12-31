@@ -29,9 +29,7 @@ pub fn is_secure_target(target: CtxTarget) -> bool {
 
 pub fn merge_paste(old: &str, cur: &CtxCursor, pasted: &str) -> (String, usize) {
     let v = text_input::Value::new(old);
-    let (s, e) = cur
-        .selection
-        .map_or((cur.caret, cur.caret), |(s, e)| (s, e));
+    let (s, e) = cur.selection.unwrap_or((cur.caret, cur.caret));
     (
         format!("{}{}{}", v.until(s), pasted, v.select(e, v.len())),
         s + pasted.len(),
