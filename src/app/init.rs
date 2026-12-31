@@ -178,8 +178,13 @@ pub fn init() -> (Remotrix, Task<Message>) {
         cached_system_accent,
     };
 
-    state.window.hidden_to_tray =
-        crate::autostart::is_autostart_launch() && state.settings.start_hidden_on_autostart;
+    let pending_url_handoff = crate::url_handoff::has_pending_urls();
+    state.window.hidden_to_tray = crate::autostart::is_autostart_launch()
+        && state.settings.start_hidden_on_autostart
+        && !pending_url_handoff;
+    if consume_pending_url_handoff(&mut state) {
+        state.window.hidden_to_tray = false;
+    }
 
     let ext_on_dialog: Option<
         Box<dyn Fn(crate::extension_api::ExternalDownload) + Send + Sync + 'static>,

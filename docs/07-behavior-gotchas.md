@@ -196,20 +196,28 @@ that each platform registers at first launch:
 | Windows | `src/config/install.rs::apply_url_scheme_registration` (called from `apply_settings` in `src/app/actions.rs`) and the start-up `install_url_scheme` keep `HKCU\Software\Classes\<scheme>` in sync with `Settings::url_schemes`. For each enabled scheme it writes the URL-Protocol layout (`(Default) = URL:<Scheme>`, a **`URL Protocol` empty-string value**, `DefaultIcon\(Default) = "<exe>",1`, `shell\open\command\(Default) = "<exe>" "%1"`) via `RegCreateKeyExW` + `RegSetValueExW`. Disabled schemes whose root default value starts with `URL:` are removed via `RegDeleteKeyW` (leaf `DefaultIcon` first, then the `shell` subtree, then the root). Writes target HKCU so ordinary users do not need elevation; system-wide registration (HKLM) is left to installer-level flows. | `start remotrix://open` (or `magnet:`, `ed2k:`) launches the binary with the URL as `argv[1]`. |
 | macOS   | Bundle `Info.plist` must declare `CFBundleURLTypes` with `CFBundleURLSchemes = ["remotrix"]`. The repo currently ships **no macOS bundle** (release pipeline is deb/AppImage/NSIS only); the exact fragment is committed at `assets/macos-info.plist.fragment.xml` for future packaging integration. | When `.app` packaging lands, LaunchServices routes the URL via the `kAEGetURL` AppleEvent. |
 
-The desktop CLI parser in `src/main.rs` treats **any** first argument starting
-with `remotrix://` as the "open application" gesture (only the prefix is
-inspected — the URL body is not parsed). With the app already running, a
-second invocation is short-circuited by `app_single_instance::notify_if_running`
-(`src/main.rs:34`) and the primary instance is woken via
-`Message::ShowRequested`. The handler in `src/update/misc.rs::handle_show_requested`
-delegates to `handle_activate_window`, which calls `restore_window_from_tray`
+The CLI parser in `src/integration/url_handoff.rs` accepts
+`magnet:?...`, `ed2k://...`, `thunder://...` (base64-decoded to the inner
+`http(s)://` URL) and `remotrix://open?url=...` (percent-decoded, then
+normalized with the same scheme check used by the extension API). Invalid or
+unrelated arguments are ignored. Because `app-single-instance` only sends a
+bare wake payload with no data, every invocation first appends its normalized
+URLs as per-request files under `<app data dir>/url-handoff/`, then calls
+`app_single_instance::notify_if_running` (`src/main.rs`). A secondary process
+exits after waking the primary via `Message::ShowRequested`; the handler in
+`src/update/misc.rs::handle_show_requested` consumes the handoff files and
+opens the Add dialog with the URLs before delegating to
+`handle_activate_window`, which calls `restore_window_from_tray`
 (restoring any hidden-to-tray or autostart-hidden window) and chains
-`iced::window::request_user_attention(..., Critical)` + `gain_focus` —
-so the running instance reliably raises the window to the front in every state
-(tray-hidden, start-hidden, visible-but-occluded). When the app is not
-running, the URL launches a fresh process whose `hidden_start` flag is forced
-`false` by the `!open_requested` clause in `src/main.rs:52-53`, ensuring the
-window appears even if `start_hidden_on_autostart` is set.
+`iced::window::request_user_attention(..., Critical)` + `gain_focus`.
+A first launch consumes its own handoff files during `app::init` and opens the
+Add dialog; `hidden_start` / `hidden_to_tray` are disabled whenever pending or
+actionable URLs exist, so the window appears even if
+`start_hidden_on_autostart` is set. Handoff files are validated on read and
+removed after consumption; write uses a temp file + rename so the primary
+never reads a partial payload. Note `app-single-instance` still only wakes the
+primary, so the file queue is the actual URL transport — do not replace it
+with argv-on-the-primary assumptions.
 
 `install_desktop_file`'s content-equality short-circuit auto-rewrites the
 file the first time it sees the new `MimeType`/`%u` lines — users do not need
@@ -256,25 +264,36 @@ installs upgrade silently on the next boot.
   pointing `magnet` at qBittorrent (or any other handler) is preserved
   across Remotrix upgrades.
 
-## Extension API `/add` trusts the browser extension with absolute paths and headers
+## Extension API `/add` uses a `save_dir` allow-list and forwards headers
 
 The browser extension HTTP API (`src/integration/extension_api.rs`) is bound to
 `127.0.0.1` and gated by a per-install `Bearer <secret>` (`settings.extension.secret`),
-so the only reachable client is the locally-installed browser extension. Inside that
-trust boundary, `/add` honours the optional `dir` / `path` field directly as the
-task's `save_dir` and forwards `referer` / `cookie` / `userAgent` /
-`requestHeaders` straight to aria2. **No directory allow-list is enforced**: any
-absolute path the extension posts is used as-is.
+so the only reachable client is the locally-installed browser extension. `/add`
+still forwards `referer` / `cookie` / `userAgent` / `requestHeaders` straight to
+aria2, but optional `dir` / `path` values must resolve inside an allow-listed
+directory: `settings.download_dir` (and its subdirectories) plus the extra
+folders in `settings.extension.allowed_dirs` (Settings → Advanced → Browser
+Takeover → Allowed directories). Paths are checked lexically and via
+canonicalization so `..` escapes and symlink tricks are rejected. An outside,
+relative or otherwise invalid path is ignored (with a `warn!` log) and the task
+falls back to `settings.download_dir` / the Add dialog default instead of
+failing the request. `dir` is a directory target; `path` is a file or
+directory (existing directory → save dir, file or trailing-slash-missing path →
+parent dir + basename as `out`); `dir` wins when both are present. For
+`auto_submit = false`, `/add` opens the Add dialog with the accepted `dir` and
+`out` prefilled.
 
-Operator-visible side-effects of trusting the extension:
+Operator-visible side-effects:
 
-- The task detail's "保存位置" mirrors exactly what the extension sent. If the
-  extension posts `dir=/home/<user>/Pictures`, the task writes there; if it
-  posts nothing, the task falls back to `settings.download_dir`. There is no
-  server-side override, by the user's direction (see `.kilo/plans/1790761084217-savedir-reconcile-plan.md`).
-- The `/add` response now echoes a `received` map (`dir`, `filename`,
-  `referer`, `cookie`, `userAgent`, `requestHeaders: <n>`) so the extension can
-  diagnose "I sent it, server dropped it" cases without log-diving.
+- The task detail's "保存位置" mirrors the accepted path. If the extension posts
+  `dir=/home/<user>/Pictures` and that folder is allow-listed, the task writes
+  there; if it posts nothing or the path is rejected, the task falls back to
+  `settings.download_dir`. The allow-list is deliberately enforced server-side
+  (see `.kilo/plans/1790761084217-savedir-reconcile-plan.md`).
+- The `/add` response echoes a `received` map (`dir`, `filename`, `referer`,
+  `cookie`, `userAgent`, `requestHeaders: <n>`) so the extension can diagnose
+  "I sent it, server dropped it" cases without log-diving. `received.dir` is
+  `true` only when the posted path passed the allow-list.
 - Tasks whose `dir` came from a sandboxed Save-As (Chromium / Firefox via
   XDG Document Portal → `/run/user/1000/doc/<id>/`) will fail with
   `Failed to open the file ... No such file or directory` because the portal
@@ -282,6 +301,10 @@ Operator-visible side-effects of trusting the extension:
   — Remotrix cannot resolve portal paths to durable directories. Self-built
   extension UX that lets the user pick a real folder is tracked separately in
   `.kilo/plans/1789268216072-extension-save-path.md`.
+- `GET /ping` includes `"product": "remotrix"` so the extension can distinguish
+  this app from other protocol-compatible servers. Invalid/undecodable
+  `thunder://` payloads are rejected with `400` + `unsupported URL scheme`,
+  matching the decoded-URL contract rather than forwarding raw thunder links.
 - CDN hotlink-protected assets (Referer / Cookie / Signed-URL) need the
   extension to forward the relevant headers; otherwise aria2's request gets
   403/302 and the task ends in `error`. When that happens the GUI now shows

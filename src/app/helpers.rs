@@ -14,6 +14,9 @@ pub(crate) fn picker_mut(
         PathPickerId::CustomAria2Dir => &mut state.settings_ui.aria2_dir_picker,
         PathPickerId::CustomAppDataDir => &mut state.settings_ui.app_data_dir_picker,
         PathPickerId::CustomLogDir => &mut state.settings_ui.log_dir_picker,
+        PathPickerId::ExtensionAllowedDir => {
+            unreachable!("extension allowed dirs are picked via a dedicated task")
+        }
     }
 }
 
@@ -110,6 +113,13 @@ pub(crate) fn apply_path(state: &mut Remotrix, id: PathPickerId, p: PathBuf) {
                 .set_value(p.to_string_lossy());
             state.settings_ui.log_dir_picker.close_history();
             mark_settings_dirty(state);
+        }
+        PathPickerId::ExtensionAllowedDir => {
+            let dir = std::fs::canonicalize(&p).unwrap_or(p);
+            if dir.is_dir() && !state.settings.extension.allowed_dirs.contains(&dir) {
+                state.settings.extension.allowed_dirs.push(dir);
+                mark_settings_dirty(state);
+            }
         }
     }
 }

@@ -1,4 +1,12 @@
 # Remotrix
+
+[![Release](https://img.shields.io/github/v/release/lazy1104/Remotrix?style=flat-square&label=Release&logo=github)](https://github.com/lazy1104/Remotrix/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/lazy1104/Remotrix/ci.yml?style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/lazy1104/Remotrix/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%2010%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/lazy1104/Remotrix/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![iced](https://img.shields.io/badge/iced-0.14-6366F1?style=flat-square&logo=rust&logoColor=white)](https://github.com/iced-rs/iced)
+
 > **[中文](README.md) | [English](README_EN.md)**
 
 
@@ -25,7 +33,7 @@ with AI assistance.
 - **Window & desktop integration** — `iced 0.14` pure-Rust rendering, frameless window with custom resize handles; system tray (X11 full support, Wayland minimize-only, Windows `TaskbarCreated` watchdog); cross-platform system notifications (`notify-rust`, plus `win_toast` on Windows); `app-single-instance` focuses the existing window.
 - **Theme & i18n** — accent-color swatches auto-derive the full light / dark palette including a M3-style surface background; optional HEX picker with HCT-based derivation; follow system dark / light mode and macOS 14+ / Windows 11 / GNOME accent color, with smooth transition animations; auto-detected `zh_CN` / `en_US`; default font follows the OS UI font (Linux `fc-match`, macOS NSFont, Windows SPI), with optional pinning.
 - **Task browsing** — multi-tab task details (Summary / Activity / Files / Advanced) with a BT piece-completion map and tri-state checkbox file tree for per-task selection; sort by added time / name / size / progress / status; filter by All / Downloading / Completed / Failed, with count badges in the category capsules.
-- **Clipboard & browser takeover** — auto-detect http/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) interoperates out of the box with the upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT, reused unmodified) to intercept browser downloads.
+- **Clipboard & browser takeover** — auto-detect http/magnet/ed2k/bt links copied to the clipboard; a local Salvo HTTP server (default `127.0.0.1:29110`, hot-restartable) pairs with the in-house browser extension [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript) to intercept browser downloads, staying protocol-compatible with upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension).
 - **Extended protocols** — ED2K (automatic `server.met` / `nodes.dat` bootstrap + built-in search), Metalink (`.metalink` / `.meta4` supported via aria2-next), BT tracker auto-sync (preset sources + custom URLs + periodic sync).
 - **Automation & system integration** — HTTP / SOCKS5 global + per-task proxy with Basic Auth; scheduled speed limits by time window + weekday; scheduled shutdown / shutdown-when-all-done; cross-platform system sleep inhibition while downloads are active; launch at login (Linux `.desktop` / Windows `Run`); Settings → Advanced → Paths to override aria2 / app cache / log dirs with automatic data migration on next launch.
 - **Updates** — a shared background downloader (throttling, retry, streaming sha256, Range resume) backs both aria2 and app updates; aria2 silent update + top-border progress bar; AppImage / deb / NSIS app self-update; silent-update scope selector (Off / Engine / App / App + Engine) — "App" silent only downloads, the action still requires the user to click the sticky toast's "Update" button; customizable RPC port with automatic fallback on conflict.
@@ -117,8 +125,9 @@ src/
 │   └── ed2k.rs                  # ED2K protocol hooks
 ├── integration/
 │   ├── mod.rs
-│   ├── clipboard_watch.rs       # clipboard link detection (http/magnet/ed2k/bt)
-│   └── extension_api.rs         # browser extension API: Salvo HTTP server (/ping /stat /add /pause-all /resume-all /wake)
+│   ├── clipboard_watch.rs       # clipboard link detection (http/magnet/ed2k/thunder/bt)
+│   ├── extension_api.rs         # browser extension API: Salvo HTTP server (/ping /stat /add /pause-all /resume-all /wake)
+│   └── url_handoff.rs           # OS launch URL parsing + cross-instance handoff file queue (magnet/ed2k/thunder/remotrix://open)
 ├── platform/
 │   ├── mod.rs
 │   ├── autostart.rs             # launch at login (Linux .desktop / Windows Run)
@@ -279,27 +288,27 @@ for aria2 / log still win. The `ARIA2_BIN` env var has the highest priority and 
 
 ## Browser Takeover (Extension API)
 
-Remotrix exposes a local HTTP server (default port `29110`, loopback only) that implements the full protocol expected by the upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT, reused unmodified):
+Remotrix exposes a local HTTP server (default port `29110`, loopback only). The companion in-house browser extension lives at [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (Chrome / Firefox MV3, built with WXT + TypeScript) and stays protocol-compatible with upstream [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension):
 
-- `GET /ping` — heartbeat (requires auth)
+- `GET /ping` — heartbeat (requires auth; returns `product: "remotrix"` and `remotrixProtocol`)
 - `GET /stat` — global stats (`downloadSpeed` / `numActive`, etc., mirroring aria2 `getGlobalStat` as strings)
-- `POST /add` — add a download (referer / cookie / UA / request headers submitted with the task)
+- `POST /add` — add a download (referer / cookie / UA / request headers submitted with the task; optional `dir` / `path` must stay within the allow-list — the download folder plus its subfolders and any extra folders added under Browser Takeover; invalid or outside paths safely fall back to the default download folder)
 - `POST /pause-all` / `POST /resume-all` — global pause / resume
 - `GET /wake` — bring the running main window to the front (requires auth)
 
 **Usage:**
 
-1. Install `motrix-next-extension` from your browser's store (Remotrix does not bundle it).
+1. Install [remotrix-extension](https://github.com/lazy1104/remotrix-extension): grab the Chrome zip from [Releases](https://github.com/lazy1104/remotrix-extension/releases/latest) (unzip, enable Developer mode in `chrome://extensions`, and "Load unpacked"), or the signed Firefox `.xpi` (drag into `about:addons`); alternatively build from source with `pnpm install && pnpm build:chrome` and load `.output/chrome-mv3`. See the extension repo [README](https://github.com/lazy1104/remotrix-extension#readme) for details.
 2. In Remotrix Settings → "Advanced" → "Browser Takeover", enable it and copy the port and secret.
-3. In the extension options page, point it at `http://127.0.0.1:<port>` and enter the secret; `checkConnection` should pass.
+3. In the extension options page, point it at `http://127.0.0.1:<port>` and enter the secret; the connection test should pass.
 
 By default `/add` **silently auto-submits** the task and fires a system notification; you can switch to a confirmation dialog in Settings instead. **The secret is always required**: if none is set, one is auto-generated and persisted at startup; all endpoints (`/ping`, `/stat`, `/add`, `/pause-all`, `/resume-all`, `/wake`) require `Authorization: Bearer <secret>`. Only global pause / resume is exposed; manage individual tasks back in the Remotrix main window.
 
-After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **hot-restarts** the extension service immediately (no app restart needed) and shows a toast ("Restarting… / restarted / restart failed"); toggling the enable switch off stops the service and shows a "stopped" toast. This only happens on Apply — editing the toggles or inputs alone does not restart.
+After changing **Enabled / port / secret / auto-submit / allowed directories**, clicking **Apply** **hot-restarts** the extension service immediately (no app restart needed) and shows a toast ("Restarting… / restarted / restart failed"); toggling the enable switch off stops the service and shows a "stopped" toast. This only happens on Apply — editing the toggles or inputs alone does not restart.
 
-> Known limitation: the `motrixnext://` deep-link protocol is not implemented, so the "Open motrix-next" wake-up button is currently unavailable; download takeover goes over HTTP and is unaffected.
+> Note: the extension's "Open app" button navigates to `remotrix://open` when Remotrix is unreachable (requires the `Remotrix links` scheme enabled under Settings → Default apps) and calls `GET /wake` when reachable; the OS scheme starts the app when it is not running, and restores/focuses the window when it is running (including tray-hidden). OS-delivered `magnet:`, `ed2k://`, `thunder://` (decoded to the inner HTTP(S) URL) and `remotrix://open?url=...` payloads are parsed and open the Add dialog with the links prefilled. The `motrixnext://` compatibility alias is still not implemented.
 
-**`/ping` and `/wake`**: the `/ping` response now includes a `remotrixProtocol: bool` field that mirrors the **Default apps → `Remotrix links`** switch, so the extension can decide whether to fall back to `GET /wake` when the OS protocol isn't registered. `/wake` uses the same `Bearer` auth and brings the already-running window to the front (covers tray-hidden / autostart-hidden / occluded visible windows); if Remotrix isn't running it returns `connection refused` rather than starting a new process.
+**`/ping` and `/wake`**: `/ping` returns a `product: "remotrix"` field plus `remotrixProtocol: bool` mirroring the **Default apps → `Remotrix links`** switch (the extension currently routes between the OS scheme and `/wake` based on connectivity); `/wake` uses the same `Bearer` auth and brings the already-running window to the front — if Remotrix isn't running it returns `connection refused` rather than starting a new process.
 
 ## Tech Stack
 
@@ -319,6 +328,7 @@ After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **h
 | Single instance | `app-single-instance 0.1` | Single-instance run, focuses existing window |
 | HTTP client | `reqwest 0.13` (rustls, json, socks) | GitHub Releases fetch / updater / proxy |
 | HTTP server | `salvo 1.0` (cors + http1 + server-handle) | Browser extension loopback API with hot-restart |
+| Browser extension | WXT 0.20 + TypeScript 5.7 (Chrome / Firefox MV3) | Separate repo [remotrix-extension](https://github.com/lazy1104/remotrix-extension) |
 | Hashing | `sha2 0.11` | aria2-next / app-update binary checksum verification |
 | Icons | `iced_lucide 0.1`, `iced_aw 0.14` | Icon font |
 | Animations | `iced_anim =0.3.1` | 7 unified duration tokens |
@@ -348,14 +358,15 @@ After changing **Enabled / port / secret / auto-submit**, clicking **Apply** **h
 - [ ] Download hardening & full testing — HTTP/HTTPS and BT work today, but haven't covered enough scenarios (resume, integrity check, speed limits, retry on failure, etc.); needs a full regression pass
 - [ ] System-level unit tests — fill in unit / integration tests for modules not yet covered, such as `storage/db.rs`, `src/app/`, the dialog views, `platform/tray.rs`, and the Salvo handlers in `integration/extension_api.rs`
 - [ ] File associations — set the default program for opening file types (e.g. `.torrent`)
-- [ ] `motrixnext://` deep-link protocol — wake the app when not running / website download buttons (the core HTTP interception does not depend on it)
+- [ ] `motrixnext://` deep-link protocol — compatibility wake-up button for the upstream extension (the in-house extension uses `remotrix://open` and URL payloads already open the Add dialog; the `motrixnext://` alias itself is still pending)
 - [ ] Wayland tray compatibility polish — under Wayland the window can only be minimized and not fully hidden to the tray; currently wakes via system notification; improve window-hiding / tray / notification behavior
 - [ ] UI/UX polish — continuously refine visuals and interactions
 
 ## Acknowledgements
 
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy — the download engine at the core. It is a separate, independently licensed program (GPL-2.0-or-later) that is **not bundled** with Remotrix; it is downloaded from its GitHub Releases at runtime.
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT) — the browser-side extension. Remotrix neither bundles nor modifies it; users install it from the store / upstream and it talks to Remotrix through the local extension API.
+- [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (MIT) — the in-house browser extension, maintained in its own repo and talking to Remotrix through the local extension API.
+- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT) — upstream browser extension and protocol design reference; Remotrix's local extension API remains protocol-compatible with it.
 
 ## License
 

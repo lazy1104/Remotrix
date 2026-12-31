@@ -17,6 +17,7 @@ pub enum PathPickerId {
     CustomAria2Dir,
     CustomAppDataDir,
     CustomLogDir,
+    ExtensionAllowedDir,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,7 @@ impl PathPickerId {
             Self::CustomAria2Dir => "custom_aria2_dir",
             Self::CustomAppDataDir => "custom_app_data_dir",
             Self::CustomLogDir => "custom_log_dir",
+            Self::ExtensionAllowedDir => "extension_allowed_dir",
         }
     }
 }
@@ -149,6 +151,8 @@ pub enum ExtensionMsg {
     ShowAddDialog(crate::extension_api::ExternalDownload),
     GenerateSecret,
     ServerRestarted { ok: bool },
+    BrowseAllowedDir,
+    RemoveAllowedDir(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

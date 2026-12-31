@@ -89,6 +89,10 @@ pub mod clipboard_watch {
     pub use crate::integration::clipboard_watch::*;
 }
 
+pub mod url_handoff {
+    pub use crate::integration::url_handoff::*;
+}
+
 pub mod updater {
     pub use crate::updaters::updater::*;
 }

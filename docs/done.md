@@ -1,7 +1,7 @@
-# Remotrix — Done (implemented as of 0.6.0-beta.6)
+# Remotrix — Done (implemented as of 0.6.0)
 
 Progress tracking: [`goal.md`](goal.md) (target) · [`todo.md`](todo.md) (remaining work).
-Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29). Entries below are **present in the codebase**;
+Baseline: `0.6.0` (2026-12-31). Entries below are **present in the codebase**;
 "implemented" does not always mean "fully regression-tested" — see the verification column and
 `todo.md` for gaps.
 
@@ -45,7 +45,9 @@ Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29). Entries below are **present in
   parentheses/spaces, link-type filters.
 - Browser takeover HTTP API (Salvo 1.0 on `127.0.0.1:<port>`, default 29110, hot restart):
   `/ping`, `/stat`, `/add`, `/pause-all`, `/resume-all`, `/wake`; mandatory `Bearer <secret>`;
-  `motrix-next-extension` compatible; optional `dir`/`path`, `received` echo, custom headers.
+  compatible with upstream `motrix-next-extension` and consumed by the in-house browser extension
+  (https://github.com/lazy1104/remotrix-extension, Chrome / Firefox MV3, WXT + TypeScript);
+  optional `dir`/`path`, `received` echo, custom headers.
 - Scheduled shutdown / shutdown-on-complete, prevent-system-sleep while downloading, log
   management (daily rolling file, runtime level, sidecar log dedup), graceful shutdown.
 - Configurable path overrides (aria2 bin dir / app cache dir / log dir) staged via "Save & restart"

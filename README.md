@@ -1,5 +1,12 @@
 # Remotrix
 
+[![Release](https://img.shields.io/github/v/release/lazy1104/Remotrix?style=flat-square&label=Release&logo=github)](https://github.com/lazy1104/Remotrix/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/lazy1104/Remotrix/ci.yml?style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/lazy1104/Remotrix/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%2010%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/lazy1104/Remotrix/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![iced](https://img.shields.io/badge/iced-0.14-6366F1?style=flat-square&logo=rust&logoColor=white)](https://github.com/iced-rs/iced)
+
 > **[中文](README.md) | [English](README_EN.md)**
 
 基于 Rust 的原生桌面下载管理器，灵感来自 [Motrix-next](https://motrix-next.pages.dev/)，采用 [`iced`](https://github.com/iced-rs/iced) GUI 框架，并通过 WebSocket JSON-RPC 驱动 [`aria2-next`](https://github.com/AnInsomniacy/aria2-next) 侧车引擎（[`aria2-ws`](https://crates.io/crates/aria2-ws)）。
@@ -19,7 +26,7 @@ Remotrix 最初是一个学习项目。我喜欢 Motrix / Motrix-next 的设计�
 - **窗口与桌面集成** —— `iced 0.14` 纯 Rust 渲染、自定义无边框窗口与缩放；系统托盘（X11 完整支持，Wayland 仅最小化，Windows 附带 `TaskbarCreated` 看门狗）；跨平台系统通知（Windows 额外走 `win_toast`）；`app-single-instance` 单实例聚焦。
 - **主题与国际化** —— 强调色色板自动派生完整浅 / 深色调色板（含 M3 风格表面背景），可选 HEX 取色 + HCT 派生；跟随系统深色 / 浅色以及 macOS 14+ / Windows 11 / GNOME 强调色，主题切换走平滑过渡；`zh_CN` / `en_US` 自动检测；默认字体跟随系统 UI 字体（Linux `fc-match`、macOS NSFont、Windows SPI），用户可锁定具体字体。
 - **任务浏览** —— 任务详情多标签页（摘要 / 活动 / 文件 / Advanced），BT 分片完成度图与三态复选框文件树单任务选择；按添加时间 / 名称 / 大小 / 进度 / 状态排序，按全部 / 下载中 / 已完成 / 失败筛选，分类胶囊带计数徽标。
-- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）兼容上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT，零改动复用）一键接管浏览器下载。
+- **剪贴板与浏览器接管** —— 自动检测复制到剪贴板的 http/magnet/ed2k/bt 链接；本地 Salvo HTTP 服务（默认 `127.0.0.1:29110`，支持热重启）配合自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript）一键接管浏览器下载，接口保持与上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) 协议兼容。
 - **扩展协议** —— ED2K（server.met / nodes.dat 自动 bootstrap + 内置搜索）、Metalink（`.metalink` / `.meta4` 由 aria2-next 支持）、BT tracker 自动同步（预设源 + 自定义 URL + 定时同步）。
 - **自动化与系统集成** —— HTTP / SOCKS5 全局 + 单任务代理（Basic Auth）；限速时段调度（时间窗 + 星期）；定时关机 / 全部完成关机；下载时跨平台阻止系统休眠；登录自启动（Linux `.desktop` / Windows `Run`）；设置 → 高级 → 路径可分别覆盖 aria2 / 应用缓存 / 日志目录，切换后下次启动自动迁移数据。
 - **更新与升级** —— aria2 与应用统一共享后台下载器（节流、重试、流式 sha256、Range 断点续传）；aria2 静默更新 + 顶边进度条；应用自更新 AppImage / deb / NSIS；「静默更新范围」四档（关闭 / 引擎 / 应用 / 应用 + 引擎），应用静默仅下载，动作由用户点击粘性 toast 上的「更新」按钮触发；RPC 端口可配置，端口冲突自动回退空闲端口。
@@ -103,8 +110,9 @@ src/
 │   └── ed2k.rs                  # ED2K 协议钩子
 ├── integration/
 │   ├── mod.rs
-│   ├── clipboard_watch.rs       # 剪贴板链接检测（http/magnet/ed2k/bt）
-│   └── extension_api.rs         # 浏览器扩展 API：Salvo HTTP 服务（/ping /stat /add /pause-all /resume-all /wake）
+│   ├── clipboard_watch.rs       # 剪贴板链接检测（http/magnet/ed2k/thunder/bt）
+│   ├── extension_api.rs         # 浏览器扩展 API：Salvo HTTP 服务（/ping /stat /add /pause-all /resume-all /wake）
+│   └── url_handoff.rs           # OS 唤起链接解析与跨实例交接文件队列（magnet/ed2k/thunder/remotrix://open）
 ├── platform/
 │   ├── mod.rs
 │   ├── autostart.rs             # 开机自启动（Linux .desktop / Windows Run）
@@ -243,27 +251,27 @@ cargo fmt --check                                               # 格式检查
 
 ## 浏览器接管（扩展 API）
 
-Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回环地址），实现与上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT 许可，零改动复用）开箱即用的整套协议：
+Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回环地址），配套自研浏览器扩展 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（Chrome / Firefox MV3，基于 WXT + TypeScript），接口保持与上游 [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) 协议兼容：
 
-- `GET /ping` —— 心跳（需鉴权）
+- `GET /ping` —— 心跳（需鉴权，返回 `product: "remotrix"` 与 `remotrixProtocol`）
 - `GET /stat` —— 全局统计（`downloadSpeed` / `numActive` 等，字符串形式镜像 aria2 `getGlobalStat`）
-- `POST /add` —— 添加下载（referer / cookie / UA / 请求头随任务提交）
+- `POST /add` —— 添加下载（referer / cookie / UA / 请求头随任务提交；`dir` / `path` 必须在白名单目录内：默认下载目录及其子目录，可在「浏览器接管」中额外添加允许目录，越界或无效路径会回落到默认下载目录）
 - `POST /pause-all` / `POST /resume-all` —— 全局暂停 / 恢复
 - `GET /wake` —— 唤醒运行中的主窗口（需鉴权）
 
 **使用方式**：
 
-1. 从浏览器商店安装 `motrix-next-extension`（Remotrix 不打包扩展）。
+1. 安装 [remotrix-extension](https://github.com/lazy1104/remotrix-extension)：从 [Releases](https://github.com/lazy1104/remotrix-extension/releases/latest) 下载 Chrome zip（解压后在 `chrome://extensions` 开启开发者模式并「加载已解压的扩展程序」）或 Firefox 签名 `.xpi`（拖入 `about:addons` 安装）；也可从源码执行 `pnpm install && pnpm build:chrome` 后加载 `.output/chrome-mv3`。详细步骤见扩展仓库 [README](https://github.com/lazy1104/remotrix-extension#readme)。
 2. 在 Remotrix 设置 →「高级」→「浏览器接管」中启用并复制端口与密钥。
-3. 在扩展选项页把地址填为 `http://127.0.0.1:<端口>` 并填入密钥，`checkConnection` 通过即可。
+3. 在扩展选项页把地址填为 `http://127.0.0.1:<端口>` 并填入密钥，点「测试连接」通过即可。
 
 默认情况下 `/add` 会**静默自动提交**任务并弹出系统通知；可在设置中改为弹「添加」对话框二次确认。**密钥始终必需**：若设置里没有密钥，会在启动时自动生成并持久化；所有接口（`/ping /stat /add /pause-all /resume-all /wake`）均要求 `Authorization: Bearer <密钥>`。默认只提供全局暂停 / 恢复，单任务管理请回到 Remotrix 主窗口完成。
 
-修改「启用 / 端口 / 密钥 / 自动提交」后点击「**应用**」会**立即热重启**扩展服务（无需重启应用），并以 toast 提示「正在重启… / 已重启 / 重启失败」；若关闭启用开关则会停止服务并提示「已停止」。仅在点击「应用」时生效，修改开关或输入本身不会触发重启。
+修改「启用 / 端口 / 密钥 / 自动提交 / 允许目录」后点击「**应用**」会**立即热重启**扩展服务（无需重启应用），并以 toast 提示「正在重启… / 已重启 / 重启失败」；若关闭启用开关则会停止服务并提示「已停止」。仅在点击「应用」时生效，修改开关或输入本身不会触发重启。
 
-> 已知限制：`motrixnext://` 深链协议未实现，「打开 motrix-next」唤醒按钮暂不可用；下载接管走 HTTP，不受影响。
+> 说明：扩展的「打开应用」按钮在 Remotrix 未连通时导航到 `remotrix://open`（需在「设置 → 默认程序」启用「remotrix链接」协议注册），已连通时调用 `GET /wake`；应用未运行时通过 OS 协议拉起窗口，运行中（含隐藏到托盘）则恢复/聚焦窗口。系统传入的 `magnet:` / `ed2k://` / `thunder://` / `remotrix://open?url=...` 会解析后自动打开「添加下载」对话框并填入链接（`thunder://` 自动解码）。`motrixnext://` 兼容深链仍未实现。
 
-**`/ping` 与 `/wake`**：`/ping` 响应新增 `remotrixProtocol: bool` 字段，反映「默认程序 → `remotrix链接`」开关是否启用；拓展可在未注册协议场景下改走 `GET /wake`（同 `Bearer` 鉴权），把运行中的窗口拉到前台——未运行时返回 `connection refused`，不会启动新进程。
+**`/ping` 与 `/wake`**：`/ping` 响应包含 `product: "remotrix"` 与 `remotrixProtocol: bool` 字段（后者反映「默认程序 → `remotrix链接`」开关是否启用）；`/wake` 使用 `Bearer` 鉴权，把已运行的窗口拉到前台——未运行时返回 `connection refused`，不会启动新进程。
 
 ## 技术栈
 
@@ -283,6 +291,7 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 | 单实例 | `app-single-instance 0.1` | 单实例运行并聚焦已有窗口 |
 | HTTP 客户端 | `reqwest 0.13`（rustls、json、socks） | GitHub Releases 获取 / 更新器 / 代理 |
 | HTTP 服务 | `salvo 1.0`（cors + http1 + server-handle） | 浏览器扩展本地回环 API，支持热重启 |
+| 浏览器扩展 | WXT 0.20 + TypeScript 5.7（Chrome / Firefox MV3） | 独立仓库 [remotrix-extension](https://github.com/lazy1104/remotrix-extension) |
 | 哈希 | `sha2 0.11` | aria2-next / 应用更新二进制校验和验证 |
 | 图标 | `iced_lucide 0.1`、`iced_aw 0.14` | 图标字体 |
 | 动画 | `iced_anim =0.3.1` | 7 个统一时长 token 的过渡动画 |
@@ -312,14 +321,15 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 - [ ] 下载功能完善与全面测试 —— HTTP/HTTPS 与 BT 目前可用，但尚未覆盖足够多的场景（断点续传、完整性校验、限速、失败重试等），需要完整回归测试
 - [ ] 系统级单元测试 —— 补齐 `storage/db.rs` / `src/app/` / 各 dialog 视图 / `platform/tray.rs` / `integration/extension_api.rs` Salvo 处理器等尚未覆盖模块的单元与集成测试
 - [ ] 文件关联 —— 设置各类文件（如 `.torrent`）的默认打开程序
-- [ ] `motrixnext://` 深链协议 —— 应用未启动时被扩展唤醒 / 网站下载按钮（当前核心 HTTP 拦截不依赖它）
+- [ ] `motrixnext://` 深链协议 —— 兼容上游扩展的深链唤醒按钮（自研扩展已改用 `remotrix://open`，URL 参数唤起添加对话框已实现；`motrixnext://` 别名仍待支持）
 - [ ] Wayland 托盘兼容性完善 —— 目前在 Wayland 下窗口只能最小化无法完全隐藏到托盘；目前通过系统通知唤醒，待完善窗口隐藏 / 托盘 / 通知兼容性
 - [ ] UI/UX 优化 —— 持续打磨界面细节与交互体验
 
 ## 致谢
 
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy —— 核心下载引擎。它是一个独立的、独立许可的程序（GPL-2.0-or-later），**不随 Remotrix 一并打包**；运行时从其 GitHub Releases 下载。
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT）—— 浏览器端扩展，Remotrix **不打包、不修改**，仅由用户从商店 / 上游安装，通过本地扩展 API 与 Remotrix 通信。
+- [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（MIT）—— 自研浏览器扩展，独立仓库维护，通过本地扩展 API 与 Remotrix 通信。
+- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT）—— 上游浏览器扩展与协议设计参考；本地扩展 API 保持与其协议兼容。
 
 ## 协议
 

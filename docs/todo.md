@@ -1,7 +1,7 @@
 # Remotrix — Todo & Known Gaps
 
 Progress tracking: [`goal.md`](goal.md) (target) · [`done.md`](done.md) (implemented).
-Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29); the working tree has pending entries under `## [Unreleased]` in `CHANGELOG.md`.
+Baseline: `0.6.0` (2026-12-31); new changes accumulate under `## [Unreleased]` in `CHANGELOG.md`.
 
 Status legend: **MISSING** = not implemented · **HIDDEN** = implemented but unreachable/inert ·
 **BROKEN** = advertised or wired but fails against current upstream · **BUG** = known defect ·
@@ -49,14 +49,14 @@ releases in the previous four months, 933 stars, GPL-2.0-or-later. Current Remot
 | # | Status | Item | Evidence |
 |---|---|---|---|
 | P1-1 | **MISSING** | File associations: register `.torrent` / `.metalink` / `.meta4` as default Open With handler (Linux `.desktop` MIME + Windows HKCU `UserDefinedClass` / OpenWith). | `README.md`; `src/config/install.rs:40-52` currently registers URL schemes only. |
-| P1-2 | **MISSING** | Consume URL bodies delivered by OS handlers: `magnet:?...`, `ed2k://...`, `remotrix://open?url=...` should open/queue the Add dialog, not merely wake the window. | `src/main.rs:52-54` only inspects prefix to suppress hidden start; `docs/07-behavior-gotchas.md:187-245`. |
+| P1-2 | **DONE** | Consume URL bodies delivered by OS handlers: `magnet:?...`, `ed2k://...`, `remotrix://open?url=...` should open/queue the Add dialog, not merely wake the window. | `src/integration/url_handoff.rs` (parse + per-request handoff files under app data `url-handoff/`), `src/main.rs`, `src/app/init.rs`, `src/update/misc.rs::handle_show_requested`; `docs/07-behavior-gotchas.md` OS URL section. Also decodes `thunder://` via the shared helper. |
 | P1-3 | **MISSING** | `motrixnext://` deep-link protocol (extension "Open motrix-next" button when app is not running). Partial substitute: `/wake` (running instance only) + `remotrix://`. | `README.md`; `src/integration/extension_api.rs` `/wake`. |
 | P1-5 | **HIDDEN** | `TaskKind` badges for ED2K/Metalink sources are implemented but never rendered. | `src/core/task.rs:334-345`; `i18n/locales/zh-CN/main.ftl:459-460`. |
 | P1-6 | **MISSING** | macOS packaging + integration: `.app` bundle with `CFBundleURLTypes`, AppleEvent URL handoff, autostart, self-update, `/wake` wake-up. | `assets/macos-info.plist.fragment.xml`; `docs/07-behavior-gotchas.md:197,241-245`; `src/platform/autostart.rs:10-14`; `src/updaters/app_updater.rs:57-59`; `.github/workflows/release.yml`. |
 | P1-7 | **MISSING** | Wayland parity: real hide-to-tray, touch window drag, touch resize. Current Wayland path minimizes only and ignores `TouchDragStart`; `resize_frame.rs` is mouse-only. | `src/app/` + `src/update/window.rs`; `src/ui/resize_frame.rs`; `docs/07-behavior-gotchas.md` (window drag on touch screens). |
-| P1-8 | **MISSING** | Extension API v1 (`/api/v1/capabilities`, batch add, per-gid control, event stream, HMAC) and self-built extension with a `save_dir` allow-list. Currently `/add` accepts arbitrary absolute paths from the trusted extension. | `.kilo/plans/1787302416673-extension-api-v1-plan.md`; `.kilo/plans/1789268216072-extension-save-path.md`; `docs/07-behavior-gotchas.md:259-297`. |
-| P1-9 | **BUG** | `thunder://` is allowed through `url_scheme_allowed` but not base64-decoded before being sent to the engine (upstream 3.0.4+ accepts `thunder://` natively, so verify actual behaviour before wiring decode). | `src/integration/extension_api.rs:120-156,333-343`; `README.md`; upstream `docs/rpc-extensions.md`. |
-| P1-10 | **BUG** | `SettingsMsg::AppUpdateProgress` / `engine_ui.app_update_progress` are inert (no emitter, no view reader). | `src/core/message.rs`; `src/app/state.rs` (`EngineUiState`); `src/update/settings/mod.rs`. |
+| P1-8 | **PARTIAL** | Extension API v1 (`/api/v1/capabilities`, batch add, per-gid control, event stream, HMAC) and a `save_dir` allow-list. `save_dir` allow-list + `product: "remotrix"` are implemented; `/api/v1` endpoints remain. The in-house extension exists at https://github.com/lazy1104/remotrix-extension | `src/integration/extension_api.rs` (`allowed_save_roots`, `resolve_save_target`, `ExtensionPrefs::allowed_dirs`, settings UI/i18n); `.kilo/plans/1787302416673-extension-api-v1-plan.md`; `.kilo/plans/1789268216072-extension-save-path.md`; `docs/07-behavior-gotchas.md`; https://github.com/lazy1104/remotrix-extension |
+| P1-9 | **FIXED** | `thunder://` is base64-decoded before being sent to the engine; invalid/non-http payloads are rejected instead of forwarded. | `src/integration/clipboard_watch.rs::decode_thunder_url` shared by clipboard, extension API and OS URL handoff; `docs/07-behavior-gotchas.md`; upstream `docs/rpc-extensions.md`. |
+| P1-10 | **FIXED** | `SettingsMsg::AppUpdateProgress` / `engine_ui.app_update_progress` are inert (no emitter, no view reader). | `src/updaters/download.rs::perform_app_update_download` accepts a progress callback; `src/update/settings/mod.rs::kick_off_app_update` streams `SettingsMsg::AppUpdateProgress`; `src/ui/settings/general.rs::app_update_progress_row` renders it and clamps the `u64::MAX` EOF sentinel. |
 | P1-11 | **MISSING** | Batch retry for failed tasks; global reduced-motion switch; Esc closes popovers; page-level switch animation; task-type badges. | `README.md`; `.kilo/plans/1789885783384-task-list-toolbar-filter-aware.md:30`; `.kilo/plans/1790253812863-mundy-replace-and-accent-toggle.md:295`. |
 
 ## P2 — Quality, test debt & hygiene

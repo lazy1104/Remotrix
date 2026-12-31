@@ -246,6 +246,7 @@ pub struct SettingsPageContext<'a> {
     pub update_check_in_flight: bool,
     pub aria2_download_version: Option<&'a str>,
     pub aria2_download_progress: Option<(u64, u64)>,
+    pub app_update_progress: Option<(u64, u64)>,
     pub ua_editor: &'a text_editor::Content,
     pub bt_tracker_editor: &'a text_editor::Content,
     pub path_history: &'a HashMap<String, Vec<String>>,
@@ -276,6 +277,7 @@ pub fn view<'a>(ctx: &SettingsPageContext<'a>) -> Element<'a, Message> {
         update_check_in_flight,
         aria2_download_version,
         aria2_download_progress,
+        app_update_progress,
         ua_editor,
         bt_tracker_editor,
         path_history,
@@ -307,6 +309,7 @@ pub fn view<'a>(ctx: &SettingsPageContext<'a>) -> Element<'a, Message> {
             *update_check_in_flight,
             *aria2_download_version,
             *aria2_download_progress,
+            *app_update_progress,
             *custom_color_picker_open,
         ),
         SettingsCategory::Download => {

@@ -81,6 +81,7 @@ pub fn view(state: &Remotrix) -> Element<'_, Message> {
                 update_check_in_flight: state.engine_ui.update_check_in_flight,
                 aria2_download_version: state.engine_ui.aria2_downloading_version.as_deref(),
                 aria2_download_progress: state.engine_ui.aria2_download_progress,
+                app_update_progress: state.engine_ui.app_update_progress,
                 ua_editor: &state.ua_editor,
                 bt_tracker_editor: &state.bt_tracker_editor,
                 path_history: &state.settings.path_history,

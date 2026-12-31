@@ -1,4 +1,4 @@
-use iced::widget::{button, column, pick_list, row, text};
+use iced::widget::{button, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::{
@@ -9,6 +9,7 @@ use super::{
 };
 use crate::message::{AddMsg, EngineMsg, ExtensionMsg, PathPickerId};
 use crate::ui::components::path_picker::PathPicker;
+use crate::ui::icon;
 use crate::ui::theme;
 
 pub(super) fn url_schemes_view<'a>(
@@ -59,7 +60,7 @@ pub(super) fn extension_view<'a>(
             SettingKey::ExtensionApiEnabled,
         ));
     if settings.extension.enabled {
-        col = col.push(sub_items([
+        let mut rows: Vec<Element<'a, Message>> = vec![
             labeled_port(
                 fluent,
                 theme,
@@ -107,7 +108,50 @@ pub(super) fn extension_view<'a>(
                 .wrapping(text::Wrapping::Glyph)
                 .into(),
             ),
-        ]));
+            setting_row(
+                fluent.get(Tr::ExtensionAllowedDirs),
+                button(
+                    row![
+                        icon::plus().size(FONT_BODY),
+                        text(fluent.get(Tr::ExtensionAddAllowedDir)).size(FONT_SMALL),
+                    ]
+                    .spacing(SPACE_SM)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::Extension(ExtensionMsg::BrowseAllowedDir))
+                .padding(PADDING_BUTTON_SM)
+                .style(theme::style::button::secondary())
+                .into(),
+            ),
+            labeled_hint(fluent.get(Tr::ExtensionAllowedDirsHint)),
+        ];
+        for dir in &settings.extension.allowed_dirs {
+            rows.push(setting_row(
+                String::new(),
+                container(
+                    row![
+                        text(dir.display().to_string())
+                            .size(FONT_SMALL)
+                            .width(Length::Fill)
+                            .wrapping(text::Wrapping::Glyph),
+                        button(icon::x().size(FONT_BODY))
+                            .on_press(Message::Extension(ExtensionMsg::RemoveAllowedDir(
+                                dir.clone(),
+                            )))
+                            .padding(PADDING_BUTTON_SM)
+                            .style(theme::style::button::text()),
+                    ]
+                    .spacing(SPACE_SM)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(theme::style::card)
+                .into(),
+            ));
+        }
+        col = col.push(sub_items(rows));
     }
     col.into()
 }

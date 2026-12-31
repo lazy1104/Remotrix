@@ -319,11 +319,12 @@ pub async fn perform_app_update_download(
     sha256: Option<String>,
     kind: crate::app_updater::InstallKind,
     dest_for_outcome: PathBuf,
+    on_progress: Option<ProgressFn>,
 ) -> Result<crate::app_updater::AppUpdateOutcome, String> {
     let opts = DownloadOpts {
         proxy,
         sha256,
-        on_progress: None,
+        on_progress,
     };
     download(&url, &dest, &opts).await?;
     Ok(crate::app_updater::AppUpdateOutcome {

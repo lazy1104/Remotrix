@@ -1,7 +1,7 @@
 # Remotrix — Goal & Vision
 
 Progress tracking: [`done.md`](done.md) (implemented) · [`todo.md`](todo.md) (remaining work).
-Baseline: `0.6.0-beta.6` (`547bb82`, 2026-11-29). This file describes **where the project is
+Baseline: `0.6.0` (2026-12-31). This file describes **where the project is
 headed**, not what is already shipped.
 
 ---
@@ -52,13 +52,13 @@ are not yet recommended, and that warning stays until the regression-test gap is
   decision" for the analysis and trigger conditions.
 - macOS `.app` / DMG packaging (a `CFBundleURLTypes` fragment is committed, but the release
   workflow currently produces deb / AppImage / NSIS only).
-- Bundling the browser extension (the MIT-licensed `motrix-next-extension` is installed separately).
+- Bundling the browser extension into desktop installers (the in-house extension lives at https://github.com/lazy1104/remotrix-extension and is installed separately).
 - Full Wayland tray / global-hotkey parity where the desktop protocol does not permit it.
 
 ## Release posture
 
 Versioning follows SemVer with `-beta.N` pre-releases (`docs/04-versioning-release.md`).
-`0.6.0-beta.6` is the current baseline; `## [Unreleased]` in `CHANGELOG.md` holds pending changes. Moving to a
-stable `0.6.0` (or `1.0`) requires closing the P0 items in `todo.md` — mainly upstream-compatibility
-hardening, download regression coverage, and removing or fixing advertised-but-broken protocol
-claims.
+`0.6.0` is the current baseline (still `0.x`, initial development); new changes accumulate under
+`## [Unreleased]` in `CHANGELOG.md`. Moving to `1.0.0` requires closing the open items in
+`todo.md` — mainly upstream-compatibility hardening, download regression coverage, and removing
+or fixing advertised-but-broken protocol claims.

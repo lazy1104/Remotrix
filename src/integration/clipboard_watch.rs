@@ -594,24 +594,61 @@ fn is_word_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+pub(crate) fn decode_thunder_url(token: &str) -> Option<String> {
+    let trimmed = token.trim();
+    if !trimmed
+        .get(.."thunder://".len())
+        .is_some_and(|p| p.eq_ignore_ascii_case("thunder://"))
+    {
+        return None;
+    }
+    let payload = &trimmed["thunder://".len()..];
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(payload))
+        .ok()?;
+    let decoded = String::from_utf8(bytes).ok()?;
+    let trimmed = decoded.trim();
+    let inner = trimmed.strip_prefix("AA").unwrap_or(trimmed);
+    let inner = inner.strip_suffix("ZZ").unwrap_or(inner);
+    let lower = inner.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
 fn thunder_url(token: &str) -> String {
-    let Some(payload) = token.strip_prefix("thunder://") else {
-        return token.to_string();
-    };
-    match base64::engine::general_purpose::STANDARD.decode(payload) {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(s) => {
-                let s = s.strip_prefix("AA").unwrap_or(&s);
-                let s = s.strip_suffix("ZZ").unwrap_or(s);
-                if s.starts_with("http://") || s.starts_with("https://") {
-                    s.to_string()
-                } else {
-                    token.to_string()
-                }
+    decode_thunder_url(token).unwrap_or_else(|| token.to_string())
+}
+
+pub(crate) fn normalize_download_url(raw: &str) -> Option<String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = url.split_once(':')?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => {
+            let host = rest.strip_prefix("//")?;
+            if host.is_empty() {
+                None
+            } else {
+                Some(url.to_string())
             }
-            Err(_) => token.to_string(),
-        },
-        Err(_) => token.to_string(),
+        }
+        "magnet" | "ed2k" => {
+            if rest.is_empty() {
+                None
+            } else {
+                Some(url.to_string())
+            }
+        }
+        "thunder" => decode_thunder_url(url),
+        _ => None,
     }
 }
 
@@ -662,7 +699,7 @@ fn file_content_links(
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

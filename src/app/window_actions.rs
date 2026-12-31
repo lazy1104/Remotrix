@@ -22,7 +22,8 @@ pub(crate) fn pick_path(window_id: Option<Id>, id: PathPickerId) -> Task<Message
                 .add_filter("All files", &["*"]),
             PathPickerId::CustomAria2Dir
             | PathPickerId::CustomAppDataDir
-            | PathPickerId::CustomLogDir => dialog.set_title("Select folder"),
+            | PathPickerId::CustomLogDir
+            | PathPickerId::ExtensionAllowedDir => dialog.set_title("Select folder"),
         }
     }
 
@@ -34,7 +35,8 @@ pub(crate) fn pick_path(window_id: Option<Id>, id: PathPickerId) -> Task<Message
                     | PathPickerId::SaveDir
                     | PathPickerId::CustomAria2Dir
                     | PathPickerId::CustomAppDataDir
-                    | PathPickerId::CustomLogDir => dialog.pick_folder().await,
+                    | PathPickerId::CustomLogDir
+                    | PathPickerId::ExtensionAllowedDir => dialog.pick_folder().await,
                     PathPickerId::Torrent
                     | PathPickerId::Metalink
                     | PathPickerId::Ed2kServerList
@@ -169,6 +171,33 @@ pub(crate) fn open_add_dialog(state: &mut Remotrix) {
         .add_dialog
         .open(state.settings.download_dir.clone(), state.settings.split);
     state.add_dialog_anim.open();
+}
+
+pub(crate) fn open_add_dialog_with_urls(state: &mut Remotrix, urls: Vec<String>) {
+    if urls.is_empty() {
+        return;
+    }
+    if state.add_dialog.is_visible() {
+        state
+            .add_dialog
+            .apply_payload(crate::clipboard_watch::ClipboardPayload::Urls(urls));
+        return;
+    }
+    state.add_dialog.save_picker.close_history();
+    state
+        .add_dialog
+        .open(state.settings.download_dir.clone(), state.settings.split);
+    state.add_dialog.set_urls(urls);
+    state.add_dialog_anim.open();
+}
+
+pub(crate) fn consume_pending_url_handoff(state: &mut Remotrix) -> bool {
+    let urls = crate::url_handoff::take_pending_urls();
+    if urls.is_empty() {
+        return false;
+    }
+    open_add_dialog_with_urls(state, urls);
+    true
 }
 
 pub(crate) fn refresh_tray(state: &mut Remotrix) {

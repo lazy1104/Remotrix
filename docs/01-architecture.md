@@ -45,13 +45,22 @@ the RPC protocol, build/runtime fetch, or the release profile.
   per-row skip-unchanged cache) plus aria2 `--save-session` / `--input-file` (`session.txt` diffed
   on startup to avoid re-adding errored tasks).
 - `src/integration/extension_api.rs` runs a Salvo HTTP server on `127.0.0.1:<port>` (default
-  `29110`) implementing the `motrix-next-extension` protocol: `/ping`, `/stat`, `/add`, `/pause-all`,
-  `/resume-all`, `/wake`, all requiring `Authorization: Bearer <secret>` (constant-time compare).
+  `29110`) implementing the extension protocol consumed by the in-house browser extension
+  (https://github.com/lazy1104/remotrix-extension, also compatible with upstream
+  `motrix-next-extension`): `/ping`, `/stat`, `/add`, `/pause-all`, `/resume-all`, `/wake`, all
+  requiring `Authorization: Bearer <secret>` (constant-time compare).
   The secret/config is cached in memory (`update_runtime_settings` on boot/settings apply) instead
   of reading `settings.json` per request. `/add` auto-submits via `EngineCmd::AddExternalDownload`
   (from_browser=true → toast + optional notification) or, when auto-submit is off, routes into the
   Add dialog via `Message::Extension(ExtensionMsg::ShowAddDialog)`. Shared `GlobalStatCache` is
-  refreshed by the app on `GlobalSpeed`/task changes.
+  refreshed by the app on `GlobalSpeed`/task changes. `/ping` includes `product: "remotrix"`;
+  `/add` validates `dir`/`path` against `settings.download_dir` + `settings.extension.allowed_dirs`
+  (falls back to the default download dir on invalid/outside paths).
+- `src/integration/url_handoff.rs` parses OS-delivered `magnet:`, `ed2k://`, `thunder://` (shared
+  decode helper) and `remotrix://open?url=` payloads, queues them as per-request files under
+  `<app data dir>/url-handoff/` before `app-single-instance::notify_if_running`, and is consumed on
+  `ShowRequested` / startup into the Add dialog. Clipboard link normalization shares
+  `decode_thunder_url`/`normalize_download_url`.
 - `src/ui/task_list.rs` renders the task list through `TaskListCache` (cached counts + filtered/sorted
   gids) and a fixed-height virtual window; `Fluent::get` memoizes formatted strings per locale.
 

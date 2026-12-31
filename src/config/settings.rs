@@ -379,6 +379,8 @@ pub struct ExtensionPrefs {
     pub secret: String,
     #[serde(default = "default_true")]
     pub auto_submit: bool,
+    #[serde(default)]
+    pub allowed_dirs: Vec<PathBuf>,
 }
 
 impl Default for ExtensionPrefs {
@@ -388,6 +390,7 @@ impl Default for ExtensionPrefs {
             port: EXTENSION_API_DEFAULT_PORT,
             secret: String::new(),
             auto_submit: true,
+            allowed_dirs: Vec::new(),
         }
     }
 }

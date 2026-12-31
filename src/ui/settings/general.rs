@@ -24,6 +24,7 @@ pub(super) fn general_view<'a>(
     update_check_in_flight: bool,
     aria2_download_version: Option<&'a str>,
     aria2_download_progress: Option<(u64, u64)>,
+    app_update_progress: Option<(u64, u64)>,
     custom_color_picker_open: bool,
 ) -> Element<'a, Message> {
     let accent = theme::accent(theme_);
@@ -262,6 +263,9 @@ pub(super) fn general_view<'a>(
     {
         col = col.push(row);
     }
+    if let Some(row) = app_update_progress_row(fluent, app_update_progress) {
+        col = col.push(row);
+    }
     col.into()
 }
 
@@ -333,11 +337,21 @@ pub(super) fn last_check_row<'a>(
     )
 }
 
+fn progress_mb(downloaded: u64, total: u64) -> (u64, u64) {
+    let done = if downloaded == u64::MAX {
+        total
+    } else {
+        downloaded
+    };
+    (done, total)
+}
+
 pub(super) fn aria2_download_progress_row<'a>(
     version: Option<&'a str>,
     progress: Option<(u64, u64)>,
 ) -> Option<Element<'a, Message>> {
-    let (done, total) = progress?;
+    let (completed, total) = progress?;
+    let (done, total) = progress_mb(completed, total);
     let done_mb = done as f64 / 1024.0 / 1024.0;
     let total_mb = total as f64 / 1024.0 / 1024.0;
     let version_str = version.unwrap_or("");
@@ -345,6 +359,36 @@ pub(super) fn aria2_download_progress_row<'a>(
         "aria2-next {version_str}（{:.1}MB/{:.1}MB）",
         done_mb, total_mb
     );
+    Some(
+        row![
+            iced::widget::Space::new().width(Length::Fixed(200.0)),
+            text(label)
+                .size(FONT_SMALL)
+                .style(theme::style::text::secondary),
+        ]
+        .width(Length::Fill)
+        .into(),
+    )
+}
+
+pub(super) fn app_update_progress_row<'a>(
+    fluent: &'a Fluent,
+    progress: Option<(u64, u64)>,
+) -> Option<Element<'a, Message>> {
+    let (completed, total) = progress?;
+    let (done, total) = progress_mb(completed, total);
+    let done_mb = done as f64 / 1024.0 / 1024.0;
+    let total_mb = total as f64 / 1024.0 / 1024.0;
+    let label = if total > 0 {
+        format!(
+            "{}（{:.1}MB/{:.1}MB）",
+            fluent.get(Tr::UpdateDownloading),
+            done_mb,
+            total_mb
+        )
+    } else {
+        format!("{}（{:.1}MB）", fluent.get(Tr::UpdateDownloading), done_mb)
+    };
     Some(
         row![
             iced::widget::Space::new().width(Length::Fixed(200.0)),
@@ -477,4 +521,16 @@ pub(super) fn font_family_row<'a>(
     ]
     .align_y(Alignment::Start)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::progress_mb;
+
+    #[test]
+    fn progress_mb_clamps_eof_sentinel_to_total() {
+        assert_eq!(progress_mb(u64::MAX, 42), (42, 42));
+        assert_eq!(progress_mb(u64::MAX, 0), (0, 0));
+        assert_eq!(progress_mb(10, 42), (10, 42));
+    }
 }

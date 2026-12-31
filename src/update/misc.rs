@@ -3,9 +3,9 @@ use std::time::Duration;
 use iced::Task;
 
 use crate::app::{
-    dismiss_toast, hide_to_tray, mark_settings_dirty, open_add_dialog, pill_to_index, refresh_tray,
-    reset_shutdown_card, restore_window_from_tray, restore_window_from_tray_wayland, set_page,
-    spawn_toast, Remotrix,
+    consume_pending_url_handoff, dismiss_toast, hide_to_tray, mark_settings_dirty, open_add_dialog,
+    pick_path, pill_to_index, refresh_tray, reset_shutdown_card, restore_window_from_tray,
+    restore_window_from_tray_wayland, set_page, spawn_toast, Remotrix,
 };
 use crate::i18n::Tr;
 use crate::message::{
@@ -239,6 +239,15 @@ pub(crate) fn handle_extension(state: &mut Remotrix, msg: ExtensionMsg) -> Task<
             );
             Task::none()
         }
+        ExtensionMsg::BrowseAllowedDir => pick_path(
+            state.window.window_id,
+            crate::message::PathPickerId::ExtensionAllowedDir,
+        ),
+        ExtensionMsg::RemoveAllowedDir(dir) => {
+            state.settings.extension.allowed_dirs.retain(|p| p != &dir);
+            mark_settings_dirty(state);
+            Task::none()
+        }
         ExtensionMsg::ServerRestarted { ok } => {
             let (msg, kind) = if ok {
                 (state.fluent.get(Tr::ExtensionRestarted), ToastKind::Success)
@@ -269,6 +278,7 @@ pub(crate) fn handle_show_requested(state: &mut Remotrix) -> Task<Message> {
     if state.window.closing {
         return Task::none();
     }
+    consume_pending_url_handoff(state);
     handle_activate_window(state)
 }
 

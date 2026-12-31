@@ -8,11 +8,11 @@ This project includes or interoperates with the following third-party software.
 - **License**: MIT
 - **Copyright**: Copyright (c) AnInsomniacy and contributors
 
-Remotrix interoperates with the upstream `motrix-next-extension` browser
-extension through a local HTTP API. Remotrix does **not** bundle, copy, or
-modify the extension — users install it directly from their browser's store or
-from the upstream repository. Its source and its MIT license text remain with
-the upstream project.
+Remotrix's local extension HTTP API remains protocol-compatible with the
+upstream `motrix-next-extension` browser extension. Remotrix does not include
+upstream extension code; the in-house browser extension lives at
+https://github.com/lazy1104/remotrix-extension and is distributed under its
+own MIT license.
 
 ## aria2-next
 

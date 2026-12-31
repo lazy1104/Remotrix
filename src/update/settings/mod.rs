@@ -1381,18 +1381,47 @@ fn kick_off_app_update(
     let proxy = state.settings.aria2.all_proxy_value();
     let dest_for_task = dest.clone();
     let dest_for_msg = dest;
-    Task::perform(
-        crate::download::perform_app_update_download(
-            download_url,
-            dest_for_task,
-            proxy,
-            offer_sha256,
-            kind,
-            dest_for_msg,
+    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
+    let on_progress: crate::download::ProgressFn = std::sync::Arc::new(move |downloaded, total| {
+        let _ = progress_tx.send((downloaded, total));
+    });
+    let download = crate::download::perform_app_update_download(
+        download_url,
+        dest_for_task,
+        proxy,
+        offer_sha256,
+        kind,
+        dest_for_msg,
+        Some(on_progress),
+    );
+    iced::Task::run(
+        iced::stream::channel(
+            64,
+            move |mut sender: iced::futures::channel::mpsc::Sender<Message>| async move {
+                use iced::futures::SinkExt;
+                let mut download = std::pin::pin!(download);
+                loop {
+                    tokio::select! {
+                        res = &mut download => {
+                            let msg = match res {
+                                Ok(outcome) => Message::Settings(SettingsMsg::AppUpdateReady { outcome }),
+                                Err(error) => Message::Settings(SettingsMsg::AppUpdateFailed { error }),
+                            };
+                            let _ = sender.send(msg).await;
+                            break;
+                        }
+                        Some((downloaded, total)) = progress_rx.recv() => {
+                            let _ = sender
+                                .send(Message::Settings(SettingsMsg::AppUpdateProgress {
+                                    downloaded,
+                                    total,
+                                }))
+                                .await;
+                        }
+                    }
+                }
+            },
         ),
-        |res| match res {
-            Ok(outcome) => Message::Settings(SettingsMsg::AppUpdateReady { outcome }),
-            Err(error) => Message::Settings(SettingsMsg::AppUpdateFailed { error }),
-        },
+        |msg| msg,
     )
 }

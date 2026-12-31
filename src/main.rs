@@ -34,6 +34,12 @@ fn main() -> iced::Result {
         win_toast::init();
     }
 
+    let launch_urls = remotrix::url_handoff::collect_os_urls(std::env::args_os().skip(1));
+    if !launch_urls.is_empty() {
+        let queued = remotrix::url_handoff::queue_urls(&launch_urls);
+        tracing::info!(queued, urls = launch_urls.len(), "queued OS URL handoff");
+    }
+
     if std::env::var_os("REMOTRIX_RESTART").is_none()
         && app_single_instance::notify_if_running(APP_ID)
     {
@@ -49,9 +55,7 @@ fn main() -> iced::Result {
     if let Err(e) = autostart::set_enabled(cfg.autostart_enabled) {
         tracing::warn!(error = %e, "autostart sync failed");
     }
-    let open_requested = std::env::args()
-        .nth(1)
-        .is_some_and(|a| a.starts_with("remotrix://"));
+    let open_requested = !launch_urls.is_empty();
     let hidden_start =
         autostart::is_autostart_launch() && cfg.start_hidden_on_autostart && !open_requested;
 

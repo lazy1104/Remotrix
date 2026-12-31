@@ -144,7 +144,10 @@ impl AddDialogState {
         self.save_picker.close_history();
         self.open(default_dir, default_split);
         self.set_urls(download.urls);
-        if let Some(out) = download.filename {
+        if let Some(dir) = download.dir {
+            self.save_picker.set_value(dir.to_string_lossy());
+        }
+        if let Some(out) = download.out_basename.or(download.filename) {
             self.out = out;
             self.advanced_open = true;
         }

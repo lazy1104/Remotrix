@@ -71,6 +71,12 @@ pub fn session_dir() -> Option<PathBuf> {
     aria2_bin_dir_internal()
 }
 
+/// Effective per-user app data directory, honouring any override in
+/// `Settings::paths`. Created if missing.
+pub fn app_data_dir() -> Option<PathBuf> {
+    app_data_dir_internal()
+}
+
 /// Directory under which [`crate::aria2_fetcher`] stores the aria2-next
 /// binary and its `.installed` / `.pending-update` markers.
 pub fn aria2_bin_dir() -> Option<PathBuf> {

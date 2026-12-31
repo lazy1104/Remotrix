@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use salvo::cors::{AllowOrigin, Cors};
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{EXTENSION_API_MAX_PORT, EXTENSION_API_MIN_PORT};
 use crate::core::message::Message;
 use crate::engine::{CmdTx, EngineCmd};
+use crate::integration::clipboard_watch::normalize_download_url;
 use crate::task::TaskAdvancedOptions;
 
 /// Shared, app-maintained counters + speeds consumed by `GET /stat`.
@@ -53,6 +55,7 @@ struct RuntimeSettings {
     secret: String,
     auto_submit: bool,
     download_dir: PathBuf,
+    allowed_dirs: Vec<PathBuf>,
     split: u16,
     register_remotrix: bool,
 }
@@ -63,9 +66,19 @@ impl RuntimeSettings {
             secret: settings.extension.secret.clone(),
             auto_submit: settings.extension.auto_submit,
             download_dir: settings.download_dir.clone(),
+            allowed_dirs: settings.extension.allowed_dirs.clone(),
             split: settings.split,
             register_remotrix: settings.url_schemes.register_remotrix,
         }
+    }
+
+    fn allowed_save_roots(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::with_capacity(1 + self.allowed_dirs.len());
+        if !self.download_dir.as_os_str().is_empty() {
+            roots.push(self.download_dir.clone());
+        }
+        roots.extend(self.allowed_dirs.iter().cloned());
+        roots
     }
 }
 
@@ -139,10 +152,14 @@ impl GlobalStatCache {
 }
 
 impl ExternalDownload {
-    fn from_request(body: &AddDownloadRequest) -> Self {
-        let url = body.url.clone();
-        let primary = match &body.final_url {
-            Some(final_url) if !final_url.is_empty() && final_url != &url => final_url.clone(),
+    fn from_request(body: &AddDownloadRequest, allowed_roots: &[PathBuf]) -> Option<Self> {
+        let url = normalize_download_url(&body.url)?;
+        let final_url = match body.final_url.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(normalize_download_url(raw)?),
+            _ => None,
+        };
+        let primary = match final_url {
+            Some(final_url) if final_url != url => final_url,
             _ => url,
         };
         let request_headers = body
@@ -152,9 +169,8 @@ impl ExternalDownload {
             .into_iter()
             .map(|h| (h.name, h.value))
             .collect();
-        let (dir, out_basename) = normalize_save_dir(body.dir.as_deref().or(body.path.as_deref()))
-            .unwrap_or((None, None));
-        Self {
+        let (dir, out_basename) = resolve_save_target(body, allowed_roots);
+        Some(Self {
             urls: vec![primary],
             referer: body.referer.clone(),
             cookie: body.cookie.clone(),
@@ -163,31 +179,118 @@ impl ExternalDownload {
             request_headers,
             dir,
             out_basename,
-        }
+        })
     }
 }
 
-fn normalize_save_dir(raw: Option<&str>) -> Option<(Option<PathBuf>, Option<String>)> {
-    let raw = raw?.trim();
-    if raw.is_empty() {
-        return None;
+fn resolve_save_target(
+    body: &AddDownloadRequest,
+    allowed_roots: &[PathBuf],
+) -> (Option<PathBuf>, Option<String>) {
+    if let Some(raw) = body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match resolve_save_candidate(raw, true, allowed_roots) {
+            Some(resolved) => return resolved,
+            None => tracing::warn!(raw, "extension save dir rejected by allow-list"),
+        }
     }
+    if let Some(raw) = body
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match resolve_save_candidate(raw, false, allowed_roots) {
+            Some(resolved) => return resolved,
+            None => tracing::warn!(raw, "extension save path rejected by allow-list"),
+        }
+    }
+    (None, None)
+}
+
+fn resolve_save_candidate(
+    raw: &str,
+    directory_field: bool,
+    allowed_roots: &[PathBuf],
+) -> Option<(Option<PathBuf>, Option<String>)> {
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
         return None;
     }
     let meta = std::fs::metadata(&path).ok();
-    match meta {
-        Some(m) if m.is_file() => {
-            let parent = path.parent().map(|p| p.to_path_buf());
-            let stem = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|s| s.to_string());
-            Some((parent, stem))
+    let (dir, basename) = if directory_field {
+        if meta.as_ref().is_some_and(|m| m.is_file()) {
+            return None;
         }
-        _ => Some((Some(path), None)),
+        (path, None)
+    } else if meta.as_ref().is_some_and(|m| m.is_dir()) {
+        (path, None)
+    } else if meta.as_ref().is_some_and(|m| m.is_file()) || !raw.ends_with(['/', '\\']) {
+        let name = path.file_name()?.to_str()?.to_string();
+        let mut comps = Path::new(&name).components();
+        match (comps.next(), comps.next()) {
+            (Some(Component::Normal(_)), None) => {}
+            _ => return None,
+        }
+        let parent = path.parent()?.to_path_buf();
+        (parent, Some(name))
+    } else {
+        (path, None)
+    };
+    if !is_allowed_save_dir(&dir, allowed_roots) {
+        return None;
     }
+    Some((Some(absolute_normalized(&dir)), basename))
+}
+
+fn is_allowed_save_dir(dir: &Path, allowed_roots: &[PathBuf]) -> bool {
+    if !dir.is_absolute() {
+        return false;
+    }
+    let target = absolute_normalized(dir);
+    allowed_roots
+        .iter()
+        .any(|root| root.is_absolute() && target.starts_with(absolute_normalized(root)))
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn absolute_normalized(path: &Path) -> PathBuf {
+    let lexical = lexical_normalize(path);
+    if let Ok(canonical) = std::fs::canonicalize(&lexical) {
+        return canonical;
+    }
+    let mut existing = lexical.as_path();
+    let mut tail: Vec<OsString> = Vec::new();
+    while let Some(name) = existing.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(canonical) = std::fs::canonicalize(parent) {
+            let mut out = canonical;
+            for seg in tail.iter().rev() {
+                out.push(seg);
+            }
+            return lexical_normalize(&out);
+        }
+        existing = parent;
+    }
+    lexical
 }
 
 pub fn generate_secret() -> String {
@@ -323,6 +426,7 @@ async fn ping(req: &mut Request, res: &mut Response) {
     let settings = runtime_settings();
     res.render(Json(serde_json::json!({
         "status": "ok",
+        "product": "remotrix",
         "version": env!("CARGO_PKG_VERSION"),
         "remotrixProtocol": settings.register_remotrix,
     })));
@@ -380,18 +484,6 @@ async fn resume_all(req: &mut Request, res: &mut Response) {
     res.render(Json(serde_json::json!({ "status": "ok" })));
 }
 
-fn url_scheme_allowed(url: &str) -> bool {
-    let scheme = url
-        .trim_start()
-        .split_once(':')
-        .map(|(s, _)| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    matches!(
-        scheme.as_str(),
-        "http" | "https" | "magnet" | "ed2k" | "thunder"
-    )
-}
-
 #[handler]
 async fn add(req: &mut Request, res: &mut Response) {
     if !authorized(req) {
@@ -417,32 +509,26 @@ async fn add(req: &mut Request, res: &mut Response) {
         })));
         return;
     }
-    if !url_scheme_allowed(&body.url)
-        || body
-            .final_url
-            .as_deref()
-            .is_some_and(|u| !url_scheme_allowed(u))
-    {
+    let settings = runtime_settings();
+    let allowed_roots = settings.allowed_save_roots();
+    let Some(external) = ExternalDownload::from_request(&body, &allowed_roots) else {
         res.status_code(StatusCode::BAD_REQUEST);
         res.render(Json(serde_json::json!({
             "action": "error",
             "message": "unsupported URL scheme",
         })));
         return;
-    }
-
-    let settings = runtime_settings();
+    };
     if !settings.auto_submit {
         if let Some(shared) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             if let Some(on_dialog) = shared.on_dialog.as_ref() {
-                on_dialog(ExternalDownload::from_request(&body));
+                on_dialog(external);
                 res.render(Json(serde_json::json!({ "action": "prompt" })));
                 return;
             }
         }
     }
 
-    let external = ExternalDownload::from_request(&body);
     let out = external
         .filename
         .clone()
@@ -486,6 +572,7 @@ async fn add(req: &mut Request, res: &mut Response) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     fn request_with_auth(secret: &str) -> Request {
         let mut req = Request::default();
@@ -548,7 +635,7 @@ mod tests {
     fn external_from_request_uses_final_url_as_single_url() {
         let json = r#"{"url":"http://a.com/f","finalUrl":"http://cdn.a.com/f"}"#;
         let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
+        let ext = ExternalDownload::from_request(&body, &[]).unwrap();
         assert_eq!(ext.urls.len(), 1);
         assert_eq!(ext.urls[0], "http://cdn.a.com/f");
     }
@@ -557,61 +644,166 @@ mod tests {
     fn external_from_request_falls_back_to_url() {
         let json = r#"{"url":"http://a.com/f"}"#;
         let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
+        let ext = ExternalDownload::from_request(&body, &[]).unwrap();
         assert_eq!(ext.urls, vec!["http://a.com/f".to_string()]);
     }
 
     #[test]
-    fn external_from_request_picks_dir_as_directory() {
-        let json = r#"{"url":"http://a.com/f","dir":"/tmp"}"#;
+    fn external_from_request_decodes_thunder_url() {
+        let json = r#"{"url":"thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vZi56aXBaWg=="}"#;
         let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
-        assert_eq!(ext.dir.as_deref(), Some(std::path::Path::new("/tmp")));
+        let ext = ExternalDownload::from_request(&body, &[]).unwrap();
+        assert_eq!(ext.urls, vec!["http://example.com/f.zip".to_string()]);
+    }
+
+    #[test]
+    fn external_from_request_rejects_invalid_thunder() {
+        let body: AddDownloadRequest = serde_json::from_str(r#"{"url":"thunder://xxxx"}"#).unwrap();
+        assert!(ExternalDownload::from_request(&body, &[]).is_none());
+    }
+
+    #[test]
+    fn external_from_request_picks_dir_as_directory() {
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","dir":"{}"}}"#,
+            root.path().display()
+        ))
+        .unwrap();
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
+        assert_eq!(ext.dir.as_deref(), Some(allowed.as_path()));
         assert_eq!(ext.out_basename, None);
     }
 
     #[test]
     fn external_from_request_picks_path_when_dir_missing() {
-        let dir = std::env::temp_dir().join("remotrix-ext-api-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("x.bin");
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let file = root.path().join("x.bin");
         std::fs::write(&file, b"x").unwrap();
         let body: AddDownloadRequest = serde_json::from_str(&format!(
             r#"{{"url":"http://a.com/f","path":"{}"}}"#,
             file.display()
         ))
         .unwrap();
-        let ext = ExternalDownload::from_request(&body);
-        assert_eq!(ext.dir.as_deref(), Some(dir.as_path()));
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
+        assert_eq!(ext.dir.as_deref(), Some(allowed.as_path()));
         assert_eq!(ext.out_basename.as_deref(), Some("x.bin"));
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn external_from_request_treats_nonexistent_path_without_slash_as_file() {
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let target = root.path().join("new.bin");
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","path":"{}"}}"#,
+            target.display()
+        ))
+        .unwrap();
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
+        assert_eq!(ext.dir.as_deref(), Some(allowed.as_path()));
+        assert_eq!(ext.out_basename.as_deref(), Some("new.bin"));
+    }
+
+    #[test]
+    fn external_from_request_treats_trailing_slash_path_as_directory() {
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let target = format!("{}/future/", root.path().display());
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","path":"{}"}}"#,
+            target.replace('\\', "\\\\")
+        ))
+        .unwrap();
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
+        assert_eq!(ext.dir.as_deref(), Some(allowed.join("future").as_path()));
+        assert_eq!(ext.out_basename, None);
     }
 
     #[test]
     fn external_from_request_rejects_relative_path() {
         let json = r#"{"url":"http://a.com/f","dir":"relative/x"}"#;
         let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
+        let ext = ExternalDownload::from_request(&body, &[std::env::temp_dir()]).unwrap();
         assert!(ext.dir.is_none());
         assert!(ext.out_basename.is_none());
     }
 
     #[test]
+    fn external_from_request_rejects_path_outside_allow_list() {
+        let allowed_root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","dir":"{}"}}"#,
+            outside.path().display()
+        ))
+        .unwrap();
+        let ext =
+            ExternalDownload::from_request(&body, &[allowed_root.path().to_path_buf()]).unwrap();
+        assert!(ext.dir.is_none());
+        assert!(ext.out_basename.is_none());
+    }
+
+    #[test]
+    fn external_from_request_rejects_parent_traversal_escape() {
+        let root = tempdir().unwrap();
+        let escape = root.path().join("..").join("escape");
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","dir":"{}"}}"#,
+            escape.display()
+        ))
+        .unwrap();
+        let ext = ExternalDownload::from_request(&body, &[root.path().to_path_buf()]).unwrap();
+        assert!(ext.dir.is_none());
+    }
+
+    #[test]
     fn external_from_request_dir_preferred_over_path() {
-        let json = r#"{"url":"http://a.com/f","dir":"/tmp","path":"/var/tmp/y.bin"}"#;
-        let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
-        assert_eq!(ext.dir.as_deref(), Some(std::path::Path::new("/tmp")));
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let dir = root.path().join("subdir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = root.path().join("y.bin");
+        std::fs::write(&file, b"y").unwrap();
+        let body: AddDownloadRequest = serde_json::from_str(&format!(
+            r#"{{"url":"http://a.com/f","dir":"{}","path":"{}"}}"#,
+            dir.display(),
+            file.display()
+        ))
+        .unwrap();
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
+        assert_eq!(
+            ext.dir.as_deref(),
+            Some(std::fs::canonicalize(&dir).unwrap().as_path())
+        );
         assert_eq!(ext.out_basename, None);
     }
 
     #[test]
-    fn normalize_save_dir_returns_none_for_empty_or_relative() {
-        assert!(normalize_save_dir(None).is_none());
-        assert!(normalize_save_dir(Some("")).is_none());
-        assert!(normalize_save_dir(Some("   ")).is_none());
-        assert!(normalize_save_dir(Some("./relative")).is_none());
+    fn normalize_download_url_handles_schemes() {
+        assert_eq!(
+            normalize_download_url("https://example.com/f").as_deref(),
+            Some("https://example.com/f")
+        );
+        assert_eq!(
+            normalize_download_url("magnet:?xt=urn:btih:abc").as_deref(),
+            Some("magnet:?xt=urn:btih:abc")
+        );
+        assert_eq!(
+            normalize_download_url("ed2k://|file|a|1|").as_deref(),
+            Some("ed2k://|file|a|1|")
+        );
+        assert_eq!(
+            normalize_download_url("thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vZi56aXBaWg==").as_deref(),
+            Some("http://example.com/f.zip")
+        );
+        assert!(normalize_download_url("thunder://xxxx").is_none());
+        assert!(normalize_download_url("ftp://example.com/f").is_none());
+        assert!(normalize_download_url("file:///etc/passwd").is_none());
+        assert!(normalize_download_url("gopher://example.com").is_none());
+        assert!(normalize_download_url("data:text/plain;base64,xx").is_none());
     }
 
     #[test]
@@ -626,18 +818,6 @@ mod tests {
         assert_eq!(body.dir.as_deref(), Some("/home/u/Pictures"));
         assert_eq!(body.path.as_deref(), Some("/home/u/Downloads/a.zip"));
         assert_eq!(body.referer.as_deref(), Some("http://example.com/"));
-    }
-
-    #[test]
-    fn url_scheme_allowed_rejects_file_and_unknown() {
-        assert!(url_scheme_allowed("https://example.com/f"));
-        assert!(url_scheme_allowed("magnet:?xt=urn:btih:abc"));
-        assert!(url_scheme_allowed("ed2k://|file|a|1|"));
-        assert!(url_scheme_allowed("thunder://xxxx"));
-        assert!(!url_scheme_allowed("ftp://example.com/f"));
-        assert!(!url_scheme_allowed("file:///etc/passwd"));
-        assert!(!url_scheme_allowed("gopher://example.com"));
-        assert!(!url_scheme_allowed("data:text/plain;base64,xx"));
     }
 
     #[test]
@@ -669,15 +849,20 @@ mod tests {
 
     #[test]
     fn add_response_received_map_reflects_fields() {
-        let json = r#"{
-            "url":"http://a.com/f",
-            "dir":"/tmp",
-            "referer":"http://a.com/",
-            "userAgent":"Mozilla/5.0",
-            "requestHeaders":[{"name":"X-Foo","value":"bar"}]
-        }"#;
-        let body: AddDownloadRequest = serde_json::from_str(json).unwrap();
-        let ext = ExternalDownload::from_request(&body);
+        let root = tempdir().unwrap();
+        let allowed = std::fs::canonicalize(root.path()).unwrap();
+        let json = format!(
+            r#"{{
+                "url":"http://a.com/f",
+                "dir":"{}",
+                "referer":"http://a.com/",
+                "userAgent":"Mozilla/5.0",
+                "requestHeaders":[{{"name":"X-Foo","value":"bar"}}]
+            }}"#,
+            root.path().display()
+        );
+        let body: AddDownloadRequest = serde_json::from_str(&json).unwrap();
+        let ext = ExternalDownload::from_request(&body, std::slice::from_ref(&allowed)).unwrap();
         let resp = serde_json::json!({
             "action": "added",
             "received": {
@@ -696,5 +881,18 @@ mod tests {
         assert_eq!(resp["received"]["requestHeaders"], 1);
         assert_eq!(resp["received"]["cookie"], false);
         assert_eq!(resp["received"]["filename"], false);
+    }
+
+    #[test]
+    fn runtime_allowed_roots_include_download_dir_and_extra_dirs() {
+        let mut settings = crate::config::Settings::default();
+        let download = tempdir().unwrap();
+        let extra = tempdir().unwrap();
+        settings.download_dir = download.path().to_path_buf();
+        settings.extension.allowed_dirs = vec![extra.path().to_path_buf()];
+        let roots = RuntimeSettings::from_settings(&settings).allowed_save_roots();
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0], settings.download_dir);
+        assert_eq!(roots[1], extra.path());
     }
 }

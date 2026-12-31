@@ -79,7 +79,7 @@ may include breaking changes until `1.0.0`).
 ## Packaging / CI
 - `packager.toml` configures **cargo-packager** (schema follows cargo-packager 0.11.x; `Packager.toml` is
   the default filename, we use `packager.toml` + `--config` explicitly).
-- `version` in `packager.toml` **must stay in sync** with `Cargo.toml` (currently `0.6.0-beta.8`).
+- `version` in `packager.toml` **must stay in sync** with `Cargo.toml` (currently `0.6.0`).
 - `deb.depends` is intentionally minimal (`libc6`, `libgcc-s1`): `ldd` shows iced 0.14 links only the C
   runtime — GTK/X11/Vulkan are loaded via `dlopen` at runtime, so they can't be enforced as deb deps.
   Vulkan is a runtime requirement (see README).
