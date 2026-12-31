@@ -321,15 +321,16 @@ Remotrix 在本地暴露一个 HTTP 服务（默认端口 `29110`，仅监听回
 - [ ] 下载功能完善与全面测试 —— HTTP/HTTPS 与 BT 目前可用，但尚未覆盖足够多的场景（断点续传、完整性校验、限速、失败重试等），需要完整回归测试
 - [ ] 系统级单元测试 —— 补齐 `storage/db.rs` / `src/app/` / 各 dialog 视图 / `platform/tray.rs` / `integration/extension_api.rs` Salvo 处理器等尚未覆盖模块的单元与集成测试
 - [ ] 文件关联 —— 设置各类文件（如 `.torrent`）的默认打开程序
-- [ ] `motrixnext://` 深链协议 —— 兼容上游扩展的深链唤醒按钮（自研扩展已改用 `remotrix://open`，URL 参数唤起添加对话框已实现；`motrixnext://` 别名仍待支持）
+- [ ] ~~`motrixnext://` 深链协议 —— 兼容上游扩展的深链唤醒按钮（自研扩展已改用 `remotrix://open`，URL 参数唤起添加对话框已实现；`motrixnext://` 别名仍待支持）~~（不计划支持）
 - [ ] Wayland 托盘兼容性完善 —— 目前在 Wayland 下窗口只能最小化无法完全隐藏到托盘；目前通过系统通知唤醒，待完善窗口隐藏 / 托盘 / 通知兼容性
 - [ ] UI/UX 优化 —— 持续打磨界面细节与交互体验
 
 ## 致谢
 
+- [iced](https://github.com/iced-rs/iced)（MIT）—— 纯 Rust GUI 框架，Remotrix 的界面渲染基础。
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy —— 核心下载引擎。它是一个独立的、独立许可的程序（GPL-2.0-or-later），**不随 Remotrix 一并打包**；运行时从其 GitHub Releases 下载。
-- [remotrix-extension](https://github.com/lazy1104/remotrix-extension)（MIT）—— 自研浏览器扩展，独立仓库维护，通过本地扩展 API 与 Remotrix 通信。
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension)（MIT）—— 上游浏览器扩展与协议设计参考。
+- [Motrix](https://github.com/agalwood/Motrix) / [Motrix-next](https://motrix-next.pages.dev/) —— 产品交互与界面设计的灵感来源。
+- 感谢 Rust 社区以及 [Cargo.toml](Cargo.toml) 中所有开源依赖的作者（tokio、Salvo、rusqlite、iced_aw、iced_anim、palette、notify-rust 等）。
 
 ## 协议
 

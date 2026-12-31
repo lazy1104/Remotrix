@@ -358,15 +358,16 @@ After changing **Enabled / port / secret / auto-submit / allowed directories**, 
 - [ ] Download hardening & full testing — HTTP/HTTPS and BT work today, but haven't covered enough scenarios (resume, integrity check, speed limits, retry on failure, etc.); needs a full regression pass
 - [ ] System-level unit tests — fill in unit / integration tests for modules not yet covered, such as `storage/db.rs`, `src/app/`, the dialog views, `platform/tray.rs`, and the Salvo handlers in `integration/extension_api.rs`
 - [ ] File associations — set the default program for opening file types (e.g. `.torrent`)
-- [ ] `motrixnext://` deep-link protocol — compatibility wake-up button for the upstream extension (the in-house extension uses `remotrix://open` and URL payloads already open the Add dialog; the `motrixnext://` alias itself is still pending)
+- [ ] ~~`motrixnext://` deep-link protocol — compatibility wake-up button for the upstream extension (the in-house extension uses `remotrix://open` and URL payloads already open the Add dialog; the `motrixnext://` alias itself is still pending)~~ (not planned)
 - [ ] Wayland tray compatibility polish — under Wayland the window can only be minimized and not fully hidden to the tray; currently wakes via system notification; improve window-hiding / tray / notification behavior
 - [ ] UI/UX polish — continuously refine visuals and interactions
 
 ## Acknowledgements
 
+- [iced](https://github.com/iced-rs/iced) (MIT) — pure-Rust GUI framework, the foundation of Remotrix's UI rendering.
 - [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy — the download engine at the core. It is a separate, independently licensed program (GPL-2.0-or-later) that is **not bundled** with Remotrix; it is downloaded from its GitHub Releases at runtime.
-- [remotrix-extension](https://github.com/lazy1104/remotrix-extension) (MIT) — the in-house browser extension, maintained in its own repo and talking to Remotrix through the local extension API.
-- [motrix-next-extension](https://github.com/AnInsomniacy/motrix-next-extension) (MIT) — upstream browser extension and protocol design reference.
+- [Motrix](https://github.com/agalwood/Motrix) / [Motrix-next](https://motrix-next.pages.dev/) — inspiration for the product interactions and UI design.
+- Thanks to the Rust community and all authors of the open-source dependencies listed in [Cargo.toml](Cargo.toml) (tokio, Salvo, rusqlite, iced_aw, iced_anim, palette, notify-rust, etc.).
 
 ## License
 
